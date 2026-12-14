@@ -275,15 +275,26 @@ question
 
 ## 2.3 GET /api/canteens/forecast
 
-未来午餐人流预测。预测方法**只有一种**，保持简单：
+未来午餐人流预测。提供**两种**方法，用 `method` 参数切换，默认混合模型；两种都只用算术平均与加减法：
 
 ```
-预测值 = 历史同期平均值 + 星期修正 + 时间段修正
-B       = 训练窗口内「同一日期 + 同一小时」客流的算术平均
-ΔW(w)   = 星期 w 的历史平均 − B
-ΔH(h)   = h 点的历史平均 − B
-预测(t,h) = max(0, B + ΔW(weekday(t)) + ΔH(h))
+method='hybrid'（默认）
+  naive(t)  = 上周同日（t − 7 天）的实际当日合计客流；该日无记录为 None
+  recent(t) = 往前第 2~4 周里同一星期几、有记录的那些日子的平均值；无记录为 None
+  合计(t)   = 0.5 × naive(t) + 0.5 × recent(t)
+  只有一个来源时直接用另一个；两个都没有则逐日回退 additive
+  逐小时人数 = 按 additive 算出的小时形状用最大余数法拆分（求和恒等于当日合计）
+
+method='additive'（原方法，保留可切换）
+  B         = 训练窗口内「同一日期 + 同一小时」客流的算术平均
+  ΔW(w)     = 星期 w 的历史平均 − B
+  ΔH(h)     = h 点的历史平均 − B
+  预测(t,h) = max(0, B + ΔW(weekday(t)) + ΔH(h))
 ```
+
+`recent` **刻意不含第 1 周**：第 1 周就是 `naive` 那一天，重复计入会把同一个数据点的
+权重从 0.5 放大到 0.75。回测（`scripts/backtest.py`，窗口 2025-09-01~2025-11-14、
+留出 5 天）MAPE：additive 5.12% / 朴素法 4.41% / hybrid 3.31%。
 
 不训练任何模型、不引入机器学习库（无神经网络 / XGBoost / Transformer），只有均值与加减法。
 
@@ -294,12 +305,13 @@ B       = 训练窗口内「同一日期 + 同一小时」客流的算术平均
 | `time_slot` | breakfast/lunch/dinner/other | lunch | 训练与预测的时段 |
 | `target_date` | `YYYY-MM-DD` | 历史最后一天之后 | 预测起始日 |
 | `horizon_days` | 1..30 | 3 | 预测几天 |
+| `method` | hybrid / additive | hybrid | 预测方法；非法值返回 400（`field=method`） |
 | `explain` | 0/1 | 1 | 是否调用 AI 解释结果 |
 
 ```json
 {
   "data": {
-    "method": "历史同期平均值 + 星期修正 + 时间段修正",
+    "method": "混合模型（0.5 上周同日 + 0.5 前 2~4 周同星期几）",
     "training": { "time_slot": "lunch", "records": 225, "days": 75, "cells": 225,
                   "date_start": "2025-09-01", "date_end": "2025-11-14",
                   "base_avg_people": 583.9022, "hours": [11, 12, 13],
@@ -309,8 +321,13 @@ B       = 训练窗口内「同一日期 + 同一小时」客流的算术平均
                                  "adjustment": 118.4444 } ] },
     "predictions": [ { "date": "2025-11-15", "weekday": 6, "weekday_name": "周六",
                        "predicted_people_total": 1663,
+                       "naive_people": 1704.0, "recent_people": 1622.0,
+                       "hybrid_source": "blend",
                        "hours": [ { "hour": 12, "base": 583.9022, "weekday_adjustment": -29.5022,
-                                    "hour_adjustment": 118.4444, "predicted_people": 673 } ] } ],
+                                    "hour_adjustment": 118.4444, "additive_people": 673,
+                                    "hour_share": 0.4047, "predicted_people": 673 } ] } ],
+    "hybrid": { "naive_weight": 0.5, "recent_weight": 0.5, "recent_start_week": 2,
+                "recent_weeks": 4, "fallback_dates": [] },
     "notes": [],
     "explanation": { "source": "ai", "error": null, "…": "…" }
   }
@@ -323,7 +340,7 @@ B       = 训练窗口内「同一日期 + 同一小时」客流的算术平均
 - 说明：`/api/canteens/stats` 的 `avg_people` 是「每条记录」平均，本节口径是「客流单元」，
   两者在指定单个食堂时数值相同；不指定食堂时本节是全校合计。
 
-错误：`400`（日期/时段/`horizon_days`/`peak_ratio` 非法）、`404`（`canteen_id` 不存在，附 `available` 食堂名）。
+错误：`400`（日期/时段/`horizon_days`/`peak_ratio`/`method` 非法）、`404`（`canteen_id` 不存在，附 `available` 食堂名）。
 
 ## 3. GET /api/industry/skills
 

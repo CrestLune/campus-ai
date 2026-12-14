@@ -126,15 +126,17 @@ CampusAI 用一句中文就能查校园数据：用户问「周三下午帮我�
 
 ### 2.3 场景二 · 食堂拥挤分析与预测
 
-**用户怎么说**：「上周一食堂中午为什么那么挤？」「预测下周三中午二食堂会有多少人。」**系统算什么**：历史人流、平均等待时间、拥挤度、高峰时段，以及未来几天午餐人流预测。**关键技术点**：预测方法**只有一种**，保持极简（`forecast.py:14-25`、`docs/API.md:280-288`）：
+**用户怎么说**：「上周一食堂中午为什么那么挤？」「预测下周三中午二食堂会有多少人。」**系统算什么**：历史人流、平均等待时间、拥挤度、高峰时段，以及未来几天午餐人流预测。**关键技术点**：预测方法有**两种**、可用 `method` 切换（默认混合模型），都保持极简（`forecast.py:14-29`、`docs/API.md:278-299`）：
 
 ```
-预测值 = 历史同期平均值 + 星期修正 + 时间段修正
-B = 训练窗口内「同一日期 + 同一小时」客流的算术平均；ΔW(w) = 星期 w 的历史平均 − B
-ΔH(h) = h 点的历史平均 − B；预测(t,h) = max(0, B + ΔW(weekday(t)) + ΔH(h))
+method='hybrid'（默认）：合计(t) = 0.5 × 上周同日 + 0.5 × 前 2~4 周同星期几平均
+                     逐小时按 additive 的小时形状用最大余数法拆分（求和恒等于合计）
+method='additive'（原方法）：预测(t,h) = max(0, B + ΔW(weekday(t)) + ΔH(h))
+  B = 训练窗口内「同一日期 + 同一小时」客流的算术平均；ΔW(w) = 星期 w 的历史平均 − B
+  ΔH(h) = h 点的历史平均 − B
 ```
 
-没有模型训练、没有梯度下降、没有树、没有注意力——只有算术平均与减法（`forecast.py:23`）。**可复算性**：响应里每个小时都返回 `base` / `weekday_adjustment` / `hour_adjustment` 三个分量，评审可原地复算（`docs/API.md:320`）。**代码入口**：`routes.py:243/266/277/287` 四个接口 → `forecast.py` 的 `analyze_canteen()`。
+没有模型训练、没有梯度下降、没有树、没有注意力——只有算术平均与减法（`forecast.py:29`）。**可复算性**：响应里每个小时都返回 `base` / `weekday_adjustment` / `hour_adjustment` 三个分量，评审可原地复算（`docs/API.md:320`）。**代码入口**：`routes.py:243/266/277/287` 四个接口 → `forecast.py` 的 `analyze_canteen()`。
 
 ### 2.4 场景三 · 产教融合技能匹配
 
@@ -724,19 +726,32 @@ question（自然语言）
 
 #### 8.2.2 预测公式与实现
 
-公式（`docs/API.md:280-286`、`forecast.py:14-25`）：
+公式（`docs/API.md:278-299`、`forecast.py:14-29`）：
 
 ```
-B = 训练窗口内「同一日期 + 同一小时」客流的算术平均
-ΔW(w) = 星期 w 的历史平均 − B ；ΔH(h) = h 点的历史平均 − B
-预测(t, h) = max(0, B + ΔW(weekday(t)) + ΔH(h))
+method='hybrid'（默认）
+  naive(t)  = 上周同日（t − 7 天）的实际当日合计客流；无记录为 None
+  recent(t) = 前第 2~4 周中同一星期几、有记录的那些日子的平均；无记录为 None
+  合计(t)   = 0.5 × naive(t) + 0.5 × recent(t)；缺一个就只用另一个，都缺则回退 additive
+  逐小时    = 按 additive 的小时形状用最大余数法拆分（求和恒等于合计）
+
+method='additive'（原方法）
+  B = 训练窗口内「同一日期 + 同一小时」客流的算术平均
+  ΔW(w) = 星期 w 的历史平均 − B ；ΔH(h) = h 点的历史平均 − B
+  预测(t, h) = max(0, B + ΔW(weekday(t)) + ΔH(h))
 ```
 
-实现细节（`forecast.py::_forecast_report`，`:654-759`）：取时段缺省 `LUNCH_SLOT = "lunch"`（`:655,77`）→ `_scoped_cells()`（`:310-320`）聚客流单元 → `_mean(cells.values())` 得基准均值 `B`（`:659-660`，无数据时 `None`）→ `_samples_by_weekday()` / `_samples_by_hour()` 得星期与小时均值（`:360-373`）→ 星期修正 `weekday_avg.get(wd, base) - base`（`:702`，缺样本时为 0 并追加 note）→ 时段修正 `hour_avg.get(h, base) - base`（`:706`）→ **唯一的非负截断** `max(0.0, base + wd_adj + h_adj)`（`:707`）→ `_round_people()` 取整（`:119-125,708`）→ 各小时求和得日合计（`:709`）。起始日由 `_forecast_start_date()`（`:640-651`）决定（显式 `target_date` → 训练窗口最后一天 +1 → 今天），天数默认 3、上限 30（`:79-80`）。
+`recent` 从第 2 周起算是刻意的：第 1 周就是 `naive` 那一天，若重复计入 recent，
+同一个数据点在 `0.5×naive + 0.5×recent` 里的实际权重会变成 0.75，模型会过度依赖
+上周同日的偶然波动。回测数据（`scripts/backtest.py`，窗口 2025-09-01~2025-11-14）：
+MAPE additive 5.12% / 朴素法 4.41% / hybrid 3.31%（5 天留出）；
+改为 1~4 周时 hybrid 是 3.18%，但那是同一数据点重复计权的结果，不作为默认。
+
+additive 实现细节（`forecast.py::_additive_forecast_report`，`:706-817`）：取时段缺省 `LUNCH_SLOT = "lunch"`（`:655,77`）→ `_scoped_cells()`（`:310-320`）聚客流单元 → `_mean(cells.values())` 得基准均值 `B`（`:659-660`，无数据时 `None`）→ `_samples_by_weekday()` / `_samples_by_hour()` 得星期与小时均值（`:360-373`）→ 星期修正 `weekday_avg.get(wd, base) - base`（`:702`，缺样本时为 0 并追加 note）→ 时段修正 `hour_avg.get(h, base) - base`（`:706`）→ **唯一的非负截断** `max(0.0, base + wd_adj + h_adj)`（`:707`）→ `_round_people()` 取整（`:119-125,708`）→ 各小时求和得日合计（`:709`）。起始日由 `_forecast_start_date()`（`:640-651`）决定（显式 `target_date` → 训练窗口最后一天 +1 → 今天），天数默认 3、上限 30（`:79-80`）。
 
 取整**刻意不用 `round()`** 而用 `floor(x + 0.5)`，避免 .5 上的银行家舍入抖动（注释在 `:121-124`）。
 
-**三件事让预测可被检验**：① 每小时都返回 `base` / `weekday_adjustment` / `hour_adjustment`，可原地复算（`docs/API.md:320`）；② 没有历史数据时返回 `predictions: []` + `notes` 说明（`forecast.py:733-737`），**不硬凑数字**；③ `method` 字段固定回显 `FORECAST_METHOD = "历史同期平均值 + 星期修正 + 时间段修正"`（`:69`），让前端与测试都能锁定方法未变。
+**三件事让预测可被检验**：① 每小时都返回 `base` / `weekday_adjustment` / `hour_adjustment`，可原地复算（`docs/API.md:320`）；② 没有历史数据时返回 `predictions: []` + `notes` 说明（`forecast.py:733-737`），**不硬凑数字**；③ `method` 字段回显本次**实际使用**的方法（`METHOD_NAMES`，`:91-94`）：`params['method']='additive'` 时是原「历史同期平均值 + 星期修正 + 时间段修正」，默认 `hybrid` 时是混合模型名，前端与 AI 解释都能据此说明口径。混合模型另有 `forecast.hybrid`（权重 `0.5/0.5`、`recent_start_week=2`、`fallback_dates[]`）与逐日 `naive_people` / `recent_people` / `hybrid_source` 可原地复算，逐小时另有 `additive_people`（加法模型给的权重）与 `hour_share`（该小时占比）。
 
 #### 8.2.3 趋势判定与高峰区间
 
