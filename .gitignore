@@ -10,3 +10,8 @@ __pycache__/
 .tmp_test_run/
 pytest-cache-files-*/
 pytest-of-*/
+
+# 本地备份文件（例如手工改文件前的 *.bak-YYYYMMDD 快照）不进版本库。
+*.bak
+*.bak-*
+*.orig

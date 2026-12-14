@@ -1,0 +1,189 @@
+{
+  "method": "历史同期平均值 + 星期修正 + 时间段修正",
+  "notes": [],
+  "predictions": [
+    {
+      "date": "2025-09-15",
+      "hours": [
+        {
+          "base": 133.3333,
+          "hour": 11,
+          "hour_adjustment": -19.0476,
+          "predicted_people": 214,
+          "weekday_adjustment": 100.0
+        },
+        {
+          "base": 133.3333,
+          "hour": 12,
+          "hour_adjustment": 95.2381,
+          "predicted_people": 329,
+          "weekday_adjustment": 100.0
+        },
+        {
+          "base": 133.3333,
+          "hour": 13,
+          "hour_adjustment": -76.1905,
+          "predicted_people": 157,
+          "weekday_adjustment": 100.0
+        }
+      ],
+      "predicted_people_total": 700,
+      "weekday": 1,
+      "weekday_name": "周一"
+    },
+    {
+      "date": "2025-09-16",
+      "hours": [
+        {
+          "base": 133.3333,
+          "hour": 11,
+          "hour_adjustment": -19.0476,
+          "predicted_people": 98,
+          "weekday_adjustment": -16.6667
+        },
+        {
+          "base": 133.3333,
+          "hour": 12,
+          "hour_adjustment": 95.2381,
+          "predicted_people": 212,
+          "weekday_adjustment": -16.6667
+        },
+        {
+          "base": 133.3333,
+          "hour": 13,
+          "hour_adjustment": -76.1905,
+          "predicted_people": 40,
+          "weekday_adjustment": -16.6667
+        }
+      ],
+      "predicted_people_total": 350,
+      "weekday": 2,
+      "weekday_name": "周二"
+    },
+    {
+      "date": "2025-09-17",
+      "hours": [
+        {
+          "base": 133.3333,
+          "hour": 11,
+          "hour_adjustment": -19.0476,
+          "predicted_people": 98,
+          "weekday_adjustment": -16.6667
+        },
+        {
+          "base": 133.3333,
+          "hour": 12,
+          "hour_adjustment": 95.2381,
+          "predicted_people": 212,
+          "weekday_adjustment": -16.6667
+        },
+        {
+          "base": 133.3333,
+          "hour": 13,
+          "hour_adjustment": -76.1905,
+          "predicted_people": 40,
+          "weekday_adjustment": -16.6667
+        }
+      ],
+      "predicted_people_total": 350,
+      "weekday": 3,
+      "weekday_name": "周三"
+    }
+  ],
+  "scope": "一食堂，数据区间 2025-09-01 ~ 2025-09-14",
+  "slot_name": "午餐",
+  "time_slot": "lunch",
+  "total": 3,
+  "training": {
+    "base_avg_people": 133.3333,
+    "by_hour": [
+      {
+        "adjustment": -19.0476,
+        "avg_people": 114.2857,
+        "hour": 11,
+        "samples": 14
+      },
+      {
+        "adjustment": 95.2381,
+        "avg_people": 228.5714,
+        "hour": 12,
+        "samples": 14
+      },
+      {
+        "adjustment": -76.1905,
+        "avg_people": 57.1429,
+        "hour": 13,
+        "samples": 14
+      }
+    ],
+    "by_weekday": [
+      {
+        "adjustment": 100.0,
+        "avg_people": 233.3333,
+        "days": 2,
+        "samples": 6,
+        "weekday": 1,
+        "weekday_name": "周一"
+      },
+      {
+        "adjustment": -16.6667,
+        "avg_people": 116.6667,
+        "days": 2,
+        "samples": 6,
+        "weekday": 2,
+        "weekday_name": "周二"
+      },
+      {
+        "adjustment": -16.6667,
+        "avg_people": 116.6667,
+        "days": 2,
+        "samples": 6,
+        "weekday": 3,
+        "weekday_name": "周三"
+      },
+      {
+        "adjustment": -16.6667,
+        "avg_people": 116.6667,
+        "days": 2,
+        "samples": 6,
+        "weekday": 4,
+        "weekday_name": "周四"
+      },
+      {
+        "adjustment": -16.6667,
+        "avg_people": 116.6667,
+        "days": 2,
+        "samples": 6,
+        "weekday": 5,
+        "weekday_name": "周五"
+      },
+      {
+        "adjustment": -16.6667,
+        "avg_people": 116.6667,
+        "days": 2,
+        "samples": 6,
+        "weekday": 6,
+        "weekday_name": "周六"
+      },
+      {
+        "adjustment": -16.6667,
+        "avg_people": 116.6667,
+        "days": 2,
+        "samples": 6,
+        "weekday": 7,
+        "weekday_name": "周日"
+      }
+    ],
+    "cells": 42,
+    "date_end": "2025-09-14",
+    "date_start": "2025-09-01",
+    "days": 14,
+    "hours": [
+      11,
+      12,
+      13
+    ],
+    "records": 42,
+    "time_slot": "lunch"
+  }
+}

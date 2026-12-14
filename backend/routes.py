@@ -185,6 +185,8 @@ def _forecast_params():
             minimum=forecast.MIN_PEAK_RATIO,
             maximum=forecast.MAX_PEAK_RATIO,
         ),
+        # 预测方法：hybrid（默认，混合模型）/ additive（原加法模型）。
+        "method": choice_param(request.args, "method", forecast.METHODS, default=forecast.DEFAULT_METHOD),
     }
 
 
@@ -286,10 +288,11 @@ def canteens_peak():
 
 @api.get("/canteens/forecast")
 def canteens_forecast():
-    """未来午餐人流预测，方法固定为「历史同期平均值 + 星期修正 + 时间段修正」。
+    """未来午餐人流预测；默认混合模型，可切回原加法模型。
 
     查询参数：date_from, date_to (YYYY-MM-DD), canteen_id, time_slot(默认午餐),
-    target_date (YYYY-MM-DD), horizon_days(1-30，默认 3), explain(0/1)
+    target_date (YYYY-MM-DD), horizon_days(1-30，默认 3),
+    method(hybrid 默认 / additive), explain(0/1)
 
     预测由 Python 用均值与加减法完成（不训练任何模型），AI 只解释结果。
     """

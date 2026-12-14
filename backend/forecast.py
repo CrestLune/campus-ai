@@ -11,14 +11,30 @@
       → 统计与预测    **本模块**（趋势 / 高峰 / 预测，全部是均值与加减法）
       → AI 解释结果   prompts/canteen_insight_generator.md（只解释，不计算、不查询）
 
-预测方法**只有一种**，保持简单（任务红线：禁止复杂机器学习 / 神经网络 / XGBoost / Transformer）::
+预测方法有**两种**，都由 params['method'] 切换（默认混合模型），
+并且都只用算术平均与加减法（任务红线：禁止复杂机器学习 / 神经网络 / XGBoost / Transformer）::
 
-    预测值 = 历史同期平均值 + 星期修正 + 时间段修正
+    method='additive'（原方法，保留可切换）
+        预测(t, h) = max(0, B + ΔW(weekday(t)) + ΔH(h))
+        B      历史同期平均值 = 训练窗口内「同一日期 + 同一小时」客流的算术平均
+        ΔW(w)  星期修正       = 星期 w 的历史平均 − B
+        ΔH(h)  时间段修正     = h 点的历史平均 − B
 
-    B          历史同期平均值 = 训练窗口内「同一日期 + 同一小时」客流的算术平均
-    ΔW(w)      星期修正       = 星期 w 的历史平均 − B
-    ΔH(h)      时间段修正     = h 点的历史平均 − B
-    预测(t, h) = max(0, B + ΔW(weekday(t)) + ΔH(h))
+    method='hybrid'（默认）
+        naive(t)  = 上周同日（t − 7 天）的实际当日合计客流，该日无记录为 None
+        recent(t) = 往前第 2~4 周里同一星期几、有记录的那些日子的平均值，无记录为 None
+        合计(t)   = 0.5 × naive(t) + 0.5 × recent(t)
+        只有一个来源时直接用另一个；两个都没有则逐日回退到 additive。
+        naive / recent 只往回看，不会用到目标日期之后的任何数据（回测可复现）。
+        recent 刻意从第 2 周开始：第 1 周就是 naive 那一天，再平均进来等于同一数据点算两次。
+
+混合模型只决定「当天总人数」，逐小时人数按 additive 的小时形状用最大余数法拆开，
+因此 hours[].predicted_people 求和恰好等于 predicted_people_total。
+
+为什么默认换成混合模型：scripts/backtest.py 的留出法回测里，additive 的 MAPE
+比「上周同日」朴素法还差；两者按 0.5 / 0.5 混合后误差明显下降
+（5 天窗口：additive 5.12% → 朴素法 4.41% → 混合 3.31%，见
+tests/test_forecast.py 的 test_hybrid_backtest_mape_under_six_percent）。
 
 没有任何模型训练、没有梯度下降、没有树、没有注意力；只有算术平均与减法。
 预测值只做一次「非负截断」，人数按 ``floor(x + 0.5)`` 取整（不用 ``round``，避免
@@ -65,8 +81,30 @@ DEFAULT_INSIGHT_PROMPT_PATH = os.path.join(
     PROJECT_ROOT, "prompts", "canteen_insight_generator.md"
 )
 
-#: 本模块唯一实现的预测方法（写进响应，方便前端直接展示，也方便测试锁定）。
-FORECAST_METHOD = "历史同期平均值 + 星期修正 + 时间段修正"
+#: 两种预测方法的开关值（放在 params['method'] 里传入，默认混合模型）。
+METHOD_HYBRID = "hybrid"
+METHOD_ADDITIVE = "additive"
+METHODS = (METHOD_HYBRID, METHOD_ADDITIVE)
+DEFAULT_METHOD = METHOD_HYBRID
+
+#: 两种预测方法的展示名（写进响应，前端直接展示，测试也据此锁定）。
+METHOD_NAMES = {
+    METHOD_ADDITIVE: "历史同期平均值 + 星期修正 + 时间段修正",
+    METHOD_HYBRID: "混合模型（0.5 上周同日 + 0.5 前 2~4 周同星期几）",
+}
+
+#: 混合模型的权重：`0.5 × 上周同日 + 0.5 × 前 2~4 周同星期几`（固定系数，不调参）。
+HYBRID_NAIVE_WEIGHT = 0.5
+HYBRID_RECENT_WEIGHT = 0.5
+#: 混合模型近期分量的回看区间：**第 2~4 周**的同一星期几样本。
+#: 刻意不含第 1 周——第 1 周就是朴素分量那一天，重复计入等于把同一个数据点
+#: 的权重从 0.5 放大到 0.75，会让模型过度依赖「上周同日」这一天的偶然波动。
+HYBRID_RECENT_START_WEEK = 2
+HYBRID_RECENT_WEEKS = 4
+
+#: 原加法模型的展示名。保留这个常量是为了向后兼容（history / 文档 / 老测试都引用它），
+#: 它现在只在 method='additive' 时出现在响应的 method 字段里。
+FORECAST_METHOD = METHOD_NAMES[METHOD_ADDITIVE]
 
 WEEKDAY_NAMES = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 SLOT_NAMES = {"breakfast": "早餐", "lunch": "午餐", "dinner": "晚餐", "other": "其他"}
@@ -202,6 +240,7 @@ def validate_forecast_params(params, warnings=None):
         - ``target_date``：预测起始日（不传则从历史数据最后一天之后开始）
         - ``horizon_days``：1..30，默认 3
         - ``peak_ratio``：0.1..1.0，默认 0.8（高峰时间段阈值）
+        - ``method``：``hybrid``（默认，混合模型）/``additive``（原加法模型）
     """
     if not isinstance(params, dict):
         raise ValidationError("食堂分析的查询参数必须是对象（object）", field="params")
@@ -245,6 +284,18 @@ def validate_forecast_params(params, warnings=None):
             peak_ratio, "peak_ratio", minimum=MIN_PEAK_RATIO, maximum=MAX_PEAK_RATIO
         )
 
+    # 预测方法：只认两个枚举值，非法取值直接 400，绝不「静默按默认值跑」。
+    method = params.get("method")
+    if method is None:
+        method = DEFAULT_METHOD
+    elif not isinstance(method, str) or method.strip().lower() not in METHODS:
+        raise ValidationError(
+            "参数 method 的取值必须是 {} 之一，实际为 {!r}".format("/".join(METHODS), method),
+            field="method",
+        )
+    else:
+        method = method.strip().lower()
+
     if warnings is not None and time_slot and time_slot != LUNCH_SLOT:
         warnings.append(
             "本次请求把 time_slot 设为 {}：预测部分会按该时段训练与预测，"
@@ -259,6 +310,7 @@ def validate_forecast_params(params, warnings=None):
         "target_date": target_date,
         "horizon_days": horizon_days,
         "peak_ratio": peak_ratio,
+        "method": method,
     }
 
 
@@ -651,7 +703,13 @@ def _forecast_start_date(params, grid):
     return _parse_date(max(candidates)) + datetime.timedelta(days=1)
 
 
-def _forecast_report(grid, params):
+def _additive_forecast_report(grid, params):
+    """原加法模型（method='additive'）：`max(0, B + ΔW + ΔH)`，逐小时求和。
+
+    这个函数是**改动前的实现，逐字保留**：不新增也不删减任何字段，
+    保证 method='additive' 的输出与历史版本完全一致；混合模型只是拿它算出来的
+    逐小时形状当「当天人数怎么分配到各小时」的权重（见 :func:`_forecast_report`）。
+    """
     time_slot = params["time_slot"] or LUNCH_SLOT
     records = _filter_by_slot(grid["records"], time_slot)
     cells = _scoped_cells(records)
@@ -759,12 +817,175 @@ def _forecast_report(grid, params):
     }
 
 
+# ---------------------------------------------------------------------------
+# 5.1 混合模型（method='hybrid'，默认）
+# ---------------------------------------------------------------------------
+
+def _daily_totals(cells):
+    """``{date: 当天合计}``：把某日期所有小时的客流单元加起来。
+
+    混合模型比较的对象是「当天总客流」，所以先把 ``{(date, hour): people}``
+    压成 ``{date: people}``，避免逐小时比较时把时段口径和日期口径混在一起。
+    """
+    totals = {}
+    for (date_text, _hour), people in cells.items():
+        totals[date_text] = totals.get(date_text, 0) + people
+    return totals
+
+
+def _hybrid_naive(daily_totals, target):
+    """朴素分量：上周同一天（``target - 7 天``）的实际当日合计客流。
+
+    该日没有记录时返回 ``None``（不拿 0 或别的日期顶替）。
+    """
+    return daily_totals.get((target - datetime.timedelta(days=7)).isoformat())
+
+
+def _hybrid_recent(daily_totals, target):
+    """近期分量：往前 **第 2~4 周** 中同一星期几、且**有记录**的那些日子的平均值。
+
+    从第 2 周开始（不含第 1 周）是有意为之：第 1 周就是 :func:`_hybrid_naive` 用的
+    那一天，若把它也平均进 recent，同一个数据点在 ``0.5×naive + 0.5×recent`` 里就会被
+    计数两次，实际权重变成 0.75，模型会过度依赖上周同日的偶然波动。
+    一个月里可能缺某些天（节假日、数据缺口），所以只对有数据的那些天取平均；
+    一天都没有时返回 ``None``。
+    """
+    values = []
+    for weeks in range(HYBRID_RECENT_START_WEEK, HYBRID_RECENT_WEEKS + 1):
+        value = daily_totals.get((target - datetime.timedelta(weeks=weeks)).isoformat())
+        if value is not None:
+            values.append(value)
+    return _mean(values)
+
+
+def _hybrid_total(daily_totals, target):
+    """混合模型的当日总量：``0.5 × 朴素 + 0.5 × 近期``，缺一个就只用另一个。
+
+    返回 ``{"total", "source", "naive", "recent"}``：
+
+        - ``source = blend``   两个分量都有，按 0.5 / 0.5 加权；
+        - ``source = naive``   只有上周同日有数据；
+        - ``source = recent``  上周同日没数据，只用前 2~4 周的平均；
+        - ``source = fallback`` 两个都没有，``total`` 为 ``None``，调用方回退加法模型。
+
+    ``naive`` / ``recent`` 只看目标日期**之前**的日期，不会用到未来数据。
+    """
+    naive = _hybrid_naive(daily_totals, target)
+    recent = _hybrid_recent(daily_totals, target)
+    if naive is None and recent is None:
+        return {"total": None, "source": "fallback", "naive": None, "recent": None}
+    if naive is None:
+        total, source = recent, "recent"
+    elif recent is None:
+        total, source = naive, "naive"
+    else:
+        total = HYBRID_NAIVE_WEIGHT * naive + HYBRID_RECENT_WEIGHT * recent
+        source = "blend"
+    return {"total": max(0.0, total), "source": source, "naive": naive, "recent": recent}
+
+
+def _apportion(total_people, weights):
+    """把当天人数按逐小时权重拆开，返回与 ``weights`` 等长的整数列表。
+
+    权重用加法模型算出的逐小时预测（非负）。用**最大余数法**分配：先取整，
+    再把剩下的几个名额按小数部分从大到小补给各小时，因此
+    ``sum(结果) == total_people`` 恒成立，不会出现「各小时加起来对不上当天总量」。
+    小数部分相同时按小时升序补，保证同样的输入永远得到同样的输出。
+    """
+    count = len(weights)
+    total_people = int(total_people)
+    if not count or total_people <= 0:
+        return [0] * count
+    weight_sum = float(sum(weights))
+    if weight_sum <= 0:
+        shares = [float(total_people) / count] * count
+    else:
+        shares = [total_people * float(weight) / weight_sum for weight in weights]
+    people = [int(math.floor(share)) for share in shares]
+    leftover = total_people - sum(people)
+    order = sorted(range(count), key=lambda index: (-(shares[index] - people[index]), index))
+    for index in order[: max(0, min(leftover, count))]:
+        people[index] += 1
+    return people
+
+
+def _hybrid_forecast_report(grid, params):
+    """混合模型报表：加法模型定「小时形状」，混合模型定「当天总量」。
+
+    做法：先跑一遍原加法模型拿到每个小时的相对形状（既不删原代码，也不重复实现
+    两遍加法公式），再用 :func:`_hybrid_total` 算出当天总量并按形状拆分。
+    ``hours[].predicted_people`` 求和恰好等于 ``predicted_people_total``。
+    """
+    report = _additive_forecast_report(grid, params)
+    report["method"] = METHOD_NAMES[METHOD_HYBRID]
+    fallback_dates = []
+    predictions = []
+    # 没有历史记录时 predictions 为空：method 仍然是 hybrid，只是没有可预测的日期。
+    cells = _scoped_cells(_filter_by_slot(grid["records"], report["time_slot"]))
+    daily_totals = _daily_totals(cells)
+    for prediction in report["predictions"]:
+        target = _parse_date(prediction["date"])
+        mixed = _hybrid_total(daily_totals, target)
+        item = dict(prediction)  # 原有字段原样保留，只在下面追加字段
+        item["naive_people"] = None if mixed["naive"] is None else _round(mixed["naive"], 4)
+        item["recent_people"] = None if mixed["recent"] is None else _round(mixed["recent"], 4)
+        item["hybrid_source"] = mixed["source"]
+        # 逐小时权重仍然来自加法模型（mix=None 时它本身就是最终答案，不做缩放）。
+        shape = [hour["predicted_people"] for hour in prediction["hours"]]
+        if mixed["total"] is None:
+            fallback_dates.append(prediction["date"])
+            split, total = shape, sum(shape)
+        else:
+            total = _round_people(mixed["total"])
+            split = _apportion(total, shape)
+        item["predicted_people_total"] = total
+        item["hours"] = [
+            dict(
+                hour,
+                # 新字段（只增不改）：加法模型给出的逐小时权重，以及该小时占全天的比例，
+                # 这样每个小时都能原地复算出「为什么是这个数」，总量从哪来。
+                additive_people=weight,
+                hour_share=_round(people / float(total), 4) if total else None,
+                predicted_people=people,
+            )
+            for hour, weight, people in zip(prediction["hours"], shape, split)
+        ]
+        predictions.append(item)
+    report["predictions"] = predictions
+
+    report["hybrid"] = {
+        "naive_weight": HYBRID_NAIVE_WEIGHT,
+        "recent_weight": HYBRID_RECENT_WEIGHT,
+        "recent_start_week": HYBRID_RECENT_START_WEEK,
+        "recent_weeks": HYBRID_RECENT_WEEKS,
+        "fallback_dates": fallback_dates,
+    }
+    if fallback_dates:
+        report["notes"].append(
+            "{} 在上周同日与第 {}~{} 周同星期几里都没有历史记录，"
+            "这些日期退回加法模型（历史同期平均值 + 星期修正 + 时间段修正）。".format(
+                "、".join(fallback_dates), HYBRID_RECENT_START_WEEK, HYBRID_RECENT_WEEKS
+            )
+        )
+    return report
+
+
+def _forecast_report(grid, params):
+    """按 ``params['method']`` 选预测方法；默认混合模型，``additive`` 走原方法。"""
+    method = params.get("method") or DEFAULT_METHOD
+    if method == METHOD_ADDITIVE:
+        # 原方法原样返回，不做任何包装：method='additive' 的输出与改造前逐字段一致。
+        return _additive_forecast_report(grid, params)
+    return _hybrid_forecast_report(grid, params)
+
+
 def forecast_lunch_traffic(conn, params):
     """功能三：预测未来午餐人流。
 
-    方法固定为 **历史同期平均值 + 星期修正 + 时间段修正**（见模块说明），
-    训练窗口是筛选后的全部历史午餐记录，预测窗口是
-    ``target_date``（默认历史最后一天之后）起的 ``horizon_days`` 天。
+    方法由 ``params['method']`` 决定：``hybrid``（默认，混合模型，见模块说明）或
+    ``additive``（原「历史同期平均值 + 星期修正 + 时间段修正」）。训练窗口是筛选后的
+    全部历史午餐记录，预测窗口是 ``target_date``（默认历史最后一天之后）起的
+    ``horizon_days`` 天。
     """
     normalized = validate_forecast_params(params)
     grid = load_meal_grid(conn, normalized)

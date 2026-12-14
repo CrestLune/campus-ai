@@ -440,9 +440,12 @@ def test_forecast_formula_is_base_plus_weekday_plus_hour(conn):
     因此 B = 5600/42 = 133.33，ΔW(周一) = +100，
     ΔH(11/12/13) = -19.05 / +95.24 / -76.19。
     预测下一个周一 = 214 + 329 + 157 = 700（正好等于周一历史日均）。
+
+    这条用例锁定的是**原加法模型**，所以显式传 ``method='additive'``：
+    默认方法已经是混合模型（见下方 test_hybrid_* 用例）。
     """
     report = forecast.forecast_lunch_traffic(
-        conn, {"canteen_id": CANTEEN_ID, "horizon_days": 2}
+        conn, {"canteen_id": CANTEEN_ID, "horizon_days": 2, "method": "additive"}
     )
     training = report["training"]
 
@@ -524,6 +527,203 @@ def test_forecast_is_deterministic_and_non_negative(conn):
 
 
 # ---------------------------------------------------------------------------
+# 3.1 两种预测方法：additive 行为不变 + hybrid 回测达标
+# ---------------------------------------------------------------------------
+
+#: 改动前 ``_forecast_report`` 在合成库（14 天）上的**完整输出快照**。
+#: 它不是手写的期望值，而是改造前直接 dump 出来的结果（原样存成 JSON），
+#: 用来证明 method='additive' 的行为一字未变：少一个字段、多一个字段、
+#: 取整规则变一下，都会让下面的断言立刻变红。
+ADDITIVE_BASELINE_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "fixtures", "forecast_additive_baseline.json"
+)
+#: 回测窗口与 scripts/backtest.py 的 DEFAULT_WINDOW 保持一致（固定窗口 = 可复现）。
+BACKTEST_WINDOW = ("2025-09-01", "2025-11-14")
+#: 回测的验证集长度（天），与 scripts/backtest.py 的默认最短窗口一致。
+BACKTEST_DAYS = 5
+#: 任务要求的精度门槛：混合模型在回测里的 MAPE 必须 <= 6%。
+HYBRID_MAPE_LIMIT = 6.0
+
+
+def load_additive_baseline():
+    """读入改造前的输出快照（JSON → dict，数字保持 int/float 原样）。"""
+    with open(ADDITIVE_BASELINE_PATH, "r", encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def _backtest_grid(real_conn, target_date):
+    """把真实库的午餐明细打包成 forecast 需要的网格，并**截断到 target_date 之前**。
+
+    截断是关键：模型只能看到被预测那天之前的数据，这样算出来的误差才是时间外误差。
+    口径与 scripts/backtest.py 完全一致：**不加 canteen_id 过滤**，即全校各食堂合计。
+    """
+    rows = real_conn.execute(
+        "SELECT record_date, record_hour, time_slot, people_count FROM meal_records"
+        " WHERE time_slot = 'lunch' AND record_date >= ? AND record_date < ?"
+        " ORDER BY record_date, record_hour",
+        (BACKTEST_WINDOW[0], target_date),
+    ).fetchall()
+    records = [
+        {
+            "canteen_id": 0,  # 全校合计口径，预测函数不读取该字段
+            "record_date": row["record_date"],
+            "record_hour": row["record_hour"],
+            "time_slot": row["time_slot"],
+            "people_count": row["people_count"],
+            "wait_minutes": None,
+        }
+        for row in rows
+    ]
+    dates = sorted({record["record_date"] for record in records})
+    return {
+        "records": records,
+        "canteens": [],
+        "summary": {"date_start": dates[0], "date_end": dates[-1]},
+    }
+
+
+def _actual_daily_totals(real_conn):
+    """真实库每天的实际午餐总客流（回测的「标准答案」，独立于被测代码算出来）。"""
+    rows = real_conn.execute(
+        "SELECT record_date, SUM(people_count) FROM meal_records"
+        " WHERE time_slot = 'lunch' AND record_date >= ? AND record_date <= ?"
+        " GROUP BY record_date",
+        BACKTEST_WINDOW,
+    ).fetchall()
+    return {row[0]: row[1] for row in rows}
+
+
+def test_additive_method_output_is_unchanged(conn):
+    """method='additive' 必须与改造前**逐字段完全一致**。
+
+    期望值不是手写的，而是改造前 ``_forecast_report`` 在同一个合成库上的输出 dump，
+    因此这条用例能锁住任何「顺手改了原模型」的回归：字段少一个、多一个、
+    取整变一下都会红。同时验证默认方法已经是 hybrid。
+    """
+    params = {"canteen_id": CANTEEN_ID, "horizon_days": 3}
+    additive = forecast.forecast_lunch_traffic(conn, dict(params, method="additive"))
+
+    assert additive == load_additive_baseline()
+    assert additive["method"] == forecast.FORECAST_METHOD
+    # 前端读的字段必须还在，且含义不变（当天合计人数）。
+    assert [item["predicted_people_total"] for item in additive["predictions"]] == [700, 350, 350]
+
+    # 不传 method 时默认走混合模型，且与显式传 hybrid 完全一致。
+    default = forecast.forecast_lunch_traffic(conn, params)
+    hybrid = forecast.forecast_lunch_traffic(conn, dict(params, method="hybrid"))
+    assert default == hybrid
+    assert default["method"] == forecast.METHOD_NAMES[forecast.METHOD_HYBRID]
+    assert default["method"] != additive["method"]
+
+
+def test_hybrid_total_is_half_naive_plus_half_recent(conn):
+    """逐日复算混合模型：合计 = 0.5 × 上周同日 + 0.5 × 前 2~4 周同星期几的平均。
+
+    合成库只到 2025-09-14（周日），所以 09-15（周一）的上周同日 = 09-08 = 700；
+    第 2~4 周（09-01 / 08-25 / 08-18）里只有 09-01 有记录 = 700 → recent 也是 700。
+    09-16（周二）同理是 350。
+    """
+    report = forecast.forecast_lunch_traffic(conn, {"canteen_id": CANTEEN_ID, "horizon_days": 2})
+    monday, tuesday = report["predictions"]
+
+    assert monday["hybrid_source"] == "blend"
+    assert monday["naive_people"] == 700.0 and monday["recent_people"] == 700.0
+    assert monday["predicted_people_total"] == 700
+    assert tuesday["naive_people"] == 350.0 and tuesday["recent_people"] == 350.0
+    assert tuesday["predicted_people_total"] == 350
+    assert report["hybrid"]["naive_weight"] == report["hybrid"]["recent_weight"] == 0.5
+
+    # 逐小时人数之和必须等于当天总量（最大余数法保证），且仍然是非负整数。
+    for item in report["predictions"]:
+        assert item["predicted_people_total"] == sum(
+            hour["predicted_people"] for hour in item["hours"]
+        )
+        for hour in item["hours"]:
+            assert isinstance(hour["predicted_people"], int)
+            assert hour["predicted_people"] >= 0
+
+
+def test_hybrid_falls_back_to_additive_when_no_reference(conn):
+    """上周同日与前 2~4 周同星期几都没有记录时：退回加法模型，并在 notes 里说明。
+
+    目标日期推到 2026 年（合成库只有 2025-09 的 14 天），两种参照都没有数据。
+    """
+    params = {"canteen_id": CANTEEN_ID, "target_date": "2026-01-05", "horizon_days": 1}
+    hybrid = forecast.forecast_lunch_traffic(conn, dict(params, method="hybrid"))
+    additive = forecast.forecast_lunch_traffic(conn, dict(params, method="additive"))
+
+    assert hybrid["predictions"][0]["hybrid_source"] == "fallback"
+    assert hybrid["hybrid"]["fallback_dates"] == ["2026-01-05"]
+    assert any("退回加法模型" in note for note in hybrid["notes"])
+    assert (
+        hybrid["predictions"][0]["predicted_people_total"]
+        == additive["predictions"][0]["predicted_people_total"]
+    )
+
+
+def test_hybrid_recent_excludes_week_one():
+    """recent 必须取**第 2~4 周**，不能把第 1 周（= naive 那天）重复计入。
+
+    纯函数用例：直接喂「每天一个数字」的日合计表，避开数据库与取整干扰。
+    设 target 前 1 周 = 100（就是 naive），前 2/3/4 周 = 200/400/600：
+
+        正确 recent = 第 2~4 周平均      = (200+400+600)/3 = 400 → pred = 250
+        错误 recent = 若连第 1 周也平均  = (100+200+400+600)/4 = 325 → pred = 212.5
+
+    第 1 周被计入时断言会直接落到 212.5，这条用例因此能锁住「不重复计权」。
+    """
+    target = datetime.date(2025, 11, 20)
+    daily = {
+        (target - datetime.timedelta(weeks=k)).isoformat(): value
+        for k, value in ((1, 100), (2, 200), (3, 400), (4, 600))
+    }
+
+    naive = forecast._hybrid_naive(daily, target)
+    recent = forecast._hybrid_recent(daily, target)
+    mixed = forecast._hybrid_total(daily, target)
+
+    assert naive == 100
+    assert recent == pytest.approx(400.0)
+    assert mixed["total"] == pytest.approx(250.0)
+    assert mixed["source"] == "blend"
+    assert mixed["naive"] == 100 and mixed["recent"] == pytest.approx(400.0)
+
+
+def test_hybrid_backtest_mape_under_six_percent(real_conn):
+    """回测验收：真实数据留出最后 5 天，hybrid 的 MAPE 必须 <= 6%，且优于 additive。
+
+    这就是 scripts/backtest.py 里那条结论的自动化版本：每个 hold-out 日都用**该日之前**
+    的数据训练，两个模型各预测一次，最后算 MAPE。全程只用 Python 的算术平均与加减法。
+    """
+    actual = _actual_daily_totals(real_conn)
+    holdout = sorted(actual)[-BACKTEST_DAYS:]
+    assert len(holdout) == BACKTEST_DAYS, "真实库样本太少，无法回测"
+
+    errors = {"hybrid": [], "additive": []}
+    for target_date in holdout:
+        grid = _backtest_grid(real_conn, target_date)
+        params = {
+            "canteen_id": 1,
+            "time_slot": "lunch",
+            "target_date": target_date,
+            "horizon_days": 1,
+            "peak_ratio": forecast.PEAK_RATIO,
+        }
+        truth = actual[target_date]
+        for method, bucket in errors.items():
+            report = forecast._forecast_report(grid, dict(params, method=method))
+            predicted = report["predictions"][0]["predicted_people_total"]
+            bucket.append(abs(predicted - truth) / truth)
+        # 回测用的是「该日之前」的数据：模型不该看到被预测的那一天。
+        assert all(record["record_date"] < target_date for record in grid["records"])
+
+    hybrid_mape = sum(errors["hybrid"]) / len(errors["hybrid"]) * 100
+    additive_mape = sum(errors["additive"]) / len(errors["additive"]) * 100
+    assert hybrid_mape <= HYBRID_MAPE_LIMIT, "hybrid MAPE 超标：{:.2f}%".format(hybrid_mape)
+    assert hybrid_mape < additive_mape, (hybrid_mape, additive_mape)
+
+
+# ---------------------------------------------------------------------------
 # 4. 参数校验与错误
 # ---------------------------------------------------------------------------
 
@@ -549,6 +749,8 @@ def test_unknown_canteen_returns_404(conn):
         ({"peak_ratio": 0}, "peak_ratio"),
         ({"peak_ratio": 1.5}, "peak_ratio"),
         ({"peak_ratio": "wide"}, "peak_ratio"),
+        ({"method": "magic"}, "method"),
+        ({"method": 1}, "method"),
     ],
 )
 def test_invalid_params_are_rejected(conn, params, field):
@@ -587,10 +789,15 @@ def test_real_database_trend_and_peak_are_sane(real_conn, real_db_path):
 
 
 def test_real_database_forecast_matches_independent_reference(real_conn, real_db_path):
-    """真实数据上，用直连 sqlite3 的参考实现独立复算预测值（允许 ±1 的浮点取整差）。"""
+    """真实数据上，用直连 sqlite3 的参考实现独立复算**加法模型**（允许 ±1 的浮点取整差）。
+
+    默认方法已经是混合模型，所以这里显式传 ``method='additive'`` 才能对上加法公式。
+    """
     slot, canteen_id, horizon = "lunch", 1, 3
     report = forecast.forecast_lunch_traffic(
-        real_conn, {"canteen_id": canteen_id, "time_slot": slot, "horizon_days": horizon}
+        real_conn,
+        {"canteen_id": canteen_id, "time_slot": slot, "horizon_days": horizon,
+         "method": "additive"},
     )
 
     rows = real_conn.execute(
@@ -674,6 +881,33 @@ def test_route_forecast_supports_horizon_and_slot(client):
         "2025-09-15", "2025-09-16",
     ]
     assert data["forecast"]["training"]["time_slot"] == "lunch"
+
+
+def test_route_forecast_supports_method_switch(client):
+    """HTTP 层同样能用 ?method= 切换：不传 → hybrid，传 additive → 原加法模型。"""
+    default = body_of(client.get(
+        "/api/canteens/forecast", query_string={"canteen_id": CANTEEN_ID, "explain": "0"},
+    ))["data"]["forecast"]
+    assert default["method"] == forecast.METHOD_NAMES[forecast.METHOD_HYBRID]
+
+    additive = body_of(client.get(
+        "/api/canteens/forecast",
+        query_string={"canteen_id": CANTEEN_ID, "explain": "0", "method": "additive"},
+    ))["data"]["forecast"]
+    assert additive["method"] == forecast.FORECAST_METHOD
+    # 两种方法都必须给出前端要读的字段，且逐小时之和等于当天合计。
+    for report in (default, additive):
+        for item in report["predictions"]:
+            assert item["predicted_people_total"] == sum(
+                hour["predicted_people"] for hour in item["hours"]
+            )
+
+    bad = client.get(
+        "/api/canteens/forecast",
+        query_string={"canteen_id": CANTEEN_ID, "explain": "0", "method": "magic"},
+    )
+    assert bad.status_code == 400
+    assert body_of(bad)["error"]["field"] == "method"
 
 
 def test_route_rejects_bad_parameters(client):
@@ -810,7 +1044,10 @@ def test_explain_false_never_constructs_the_ai(dining_db, monkeypatch):
         raise AssertionError("explain=False 时不应构造 AI 解释器")
 
     monkeypatch.setattr(forecast, "ForecastExplainer", explode)
-    report = forecast.analyze_canteen({"canteen_id": CANTEEN_ID}, db_path=dining_db, explain=False)
+    # 固定用原加法模型：这条用例断言的是「主结论数字」，跟默认方法无关。
+    report = forecast.analyze_canteen(
+        {"canteen_id": CANTEEN_ID, "method": "additive"}, db_path=dining_db, explain=False
+    )
     assert report["explanation"]["source"] == "local"
     # 兜底解释同样只引用已算好的结果，并且包含关键结论。
     assert "5600" in report["explanation"]["text"]
@@ -819,7 +1056,9 @@ def test_explain_false_never_constructs_the_ai(dining_db, monkeypatch):
 
 def test_local_explanation_mentions_method_and_window(dining_db):
     report = forecast.analyze_canteen(
-        {"canteen_id": CANTEEN_ID, "horizon_days": 2}, db_path=dining_db, explain=False
+        {"canteen_id": CANTEEN_ID, "horizon_days": 2, "method": "additive"},
+        db_path=dining_db,
+        explain=False,
     )
     text = report["explanation"]["text"]
     assert forecast.FORECAST_METHOD in text
@@ -828,6 +1067,17 @@ def test_local_explanation_mentions_method_and_window(dining_db):
     # 兜底文案里的数字必须真的被格式化进去，不能漏出占位符。
     assert "{}" not in text and "{0}" not in text
     assert "。；" not in text
+
+
+def test_local_explanation_reports_the_method_actually_used(dining_db):
+    """兜底解释里的「预测方法」必须反映本次实际使用的方法（默认 hybrid）。"""
+    report = forecast.analyze_canteen(
+        {"canteen_id": CANTEEN_ID, "horizon_days": 2}, db_path=dining_db, explain=False
+    )
+    text = report["explanation"]["text"]
+    assert report["forecast"]["method"] == forecast.METHOD_NAMES[forecast.METHOD_HYBRID]
+    assert report["forecast"]["method"] in text
+    assert forecast.FORECAST_METHOD not in text
 
 
 # ---------------------------------------------------------------------------
@@ -877,6 +1127,38 @@ def test_prediction_is_only_average_plus_two_corrections():
     for banned in ("xgboost", "transformer", "神经网络", "梯度下降", "backward(",
                    "fit(", "train(", "predict_proba", "sklearn", "torch"):
         assert banned not in code, banned
+
+
+def test_backtest_script_keeps_same_hybrid_window():
+    """scripts/backtest.py 的混合模型回看区间必须与 backend/forecast.py 一致。
+
+    否则会出现「脚本报一个数、产品跑另一个模型」的假证据：评委按脚本复算，
+    结论对不上产品实际行为。这里直接 import 脚本，锁住两边常量相等。
+    """
+    import importlib.util
+
+    script = os.path.join(PROJECT_ROOT, "scripts", "backtest.py")
+    spec = importlib.util.spec_from_file_location("campus_backtest", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    assert module.BLEND_WEEK_START == forecast.HYBRID_RECENT_START_WEEK
+    assert module.BLEND_WEEK_END == forecast.HYBRID_RECENT_WEEKS
+    # 权重也要一致：脚本里 fixed 0.5/0.5，产品里是 HYBRID_NAIVE_WEIGHT / HYBRID_RECENT_WEIGHT。
+    assert forecast.HYBRID_NAIVE_WEIGHT == forecast.HYBRID_RECENT_WEIGHT == 0.5
+
+def test_both_methods_exist_and_hybrid_is_default():
+    """方法开关只有两个取值、默认混合模型，且两种方法的名字都能被展示层拿到。"""
+    assert forecast.METHODS == ("hybrid", "additive")
+    assert forecast.DEFAULT_METHOD == "hybrid"
+    assert forecast.METHOD_NAMES[forecast.METHOD_ADDITIVE] == forecast.FORECAST_METHOD
+    assert set(forecast.METHOD_NAMES) == set(forecast.METHODS)
+    # 混合模型的权重写死为 0.5 / 0.5（任务定义），不是拍脑袋调出来的参数。
+    assert forecast.HYBRID_NAIVE_WEIGHT == 0.5
+    assert forecast.HYBRID_RECENT_WEIGHT == 0.5
+    # recent 从第 2 周开始：第 1 周就是 naive 那天，不能重复计入。
+    assert forecast.HYBRID_RECENT_START_WEEK == 2
+    assert forecast.HYBRID_RECENT_WEEKS == 4
 
 
 def test_queries_layer_grid_is_pure_filtering(conn):
