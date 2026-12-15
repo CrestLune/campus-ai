@@ -7,12 +7,29 @@
 | 功能 | 一句话说明 |
 |---|---|
 | **AI 找教室** | 说一句「周三下午帮我找一个 8 人、有投影的空教室」，返回候选空教室 + AI 解释（空闲状态是查询时用排课表实时算出来的） |
-| **食堂分析与预测** | 历史人流、等待时间、拥挤度、高峰时段，以及未来几天午餐人流的简单预测（均值 + 星期修正 + 时段修正） |
+| **食堂分析与预测** | 历史人流、等待时间、拥挤度、高峰时段，以及未来几天午餐人流预测（默认混合模型「0.5 上周同日 + 0.5 前 2~4 周同星期几」；已用留出法回测，5 天窗口 MAPE 3.31%，优于朴素基线；详见 [`scripts/backtest.py`](scripts/backtest.py)） |
 | **产教融合技能匹配** | 企业岗位技能需求 ↔ 专业课程技能覆盖：已覆盖技能、缺口技能、技能覆盖率与重要程度分布 |
 
 > 仓库：<https://github.com/CrestLune/campus-ai.git>
 
 ---
+
+## 安全说明
+
+早期提交 `398e797` 的 `.env.example` 中曾包含一枚真实 API Key。该问题由本项目 Day02 架构审查**自行发现**，并于 `98efca5`（`fix: remove leaked api key from env example`）中移除；经复测，该 Key 已在平台侧失效（调用返回 HTTP 401）。
+
+当前 `HEAD` 不含任何完整密钥，可自行验证：
+
+```powershell
+git grep -nE 'sk-[A-Za-z0-9]{20,}' HEAD    # 期望：无输出
+```
+
+`.env` 已列入 `.gitignore`，从未被 Git 追踪。
+
+我们**有意保留提交历史不改写**，以保证 55 次提交构成的演进链路完整可追溯——这既是本赛项「过程可复现性与演进链路」维度的直接要求，也让这次「自己发现、自己修复」的安全事件本身成为过程证据的一部分（见 `docs/ai-collaboration/Day01-项目初始化.md`、`Day02-架构审查.md`）。
+
+---
+
 
 ## 1. 技术栈
 
@@ -25,7 +42,7 @@
 | 前端 | 原生 HTML / CSS / JavaScript（单文件 `frontend/index.html`，不用任何前端框架） |
 | 可视化 | ECharts 5.5.1（CDN 引入，含备用 CDN） |
 | 大模型 | OpenAI 兼容接口（`POST {AI_BASE_URL}/chat/completions`） |
-| 测试 | pytest（598 个用例，全部离线，不联网） |
+| 测试 | pytest（609 个用例，全部离线，不联网） |
 
 依赖清单见 [`requirements.txt`](requirements.txt)（Flask / requests / python-dotenv / pytest 等）。
 
@@ -75,7 +92,7 @@ campus-ai/
 │   ├── API.md                 # 接口文档（10 个接口的字段级说明）
 │   ├── DATABASE.md            # 数据库设计（9 张表 + 完整 CREATE TABLE SQL）
 │   └── ai-collaboration/      # 人机协作开发过程记录（逐字 Prompt + 真实验证）
-└── tests/                     # pytest 用例（598 个，离线）
+└── tests/                     # pytest 用例（609 个，离线）
 ```
 
 ---
@@ -303,10 +320,10 @@ pytest -q
 实测结果：
 
 ```
-598 passed
+609 passed
 ```
 
-- 当前 **598 个用例全绿**，全部离线执行，**不联网**；
+- 当前 **609 个用例全绿**，全部离线执行，**不联网**；
 - 覆盖范围：接口与业务层（`tests\test_api.py`）、AI 找教室链路（`test_classroom.py`）、食堂趋势/高峰/预测与 AI 解释边界（`test_forecast.py`）、产教融合匹配与覆盖率（`test_industry.py`）、意图解析（`test_intent.py`）、相对日期（`test_time_resolver.py`）、数据导入（`test_import_data.py`）；
 - 测试把 `data\campus.db` 复制到临时目录后只读使用，**不会修改仓库里的数据库**，也不会触碰 `frontend\`；
 - `pytest.ini` 已把 pytest 临时目录固定在项目内（`--basetemp=.pytest_tmp`），Windows 受限环境下也能跑。
@@ -456,5 +473,5 @@ python scripts\make_data.py     # 生成 9 个 CSV 到 data\raw
 python scripts\import_data.py   # 导入 data\campus.db（9 张表，10651 行）
 python backend\app.py           # 后端 http://127.0.0.1:5000
 # 另开一个窗口：双击 frontend\index.html
-pytest -q                       # 598 passed
+pytest -q                       # 609 passed
 ```
