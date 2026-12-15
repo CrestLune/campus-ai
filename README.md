@@ -1,16 +1,67 @@
-# CampusAI 校园数据智能分析平台
+# CampusAI · 校园数据智能分析平台
 
-用自然语言提问校园数据：**AI 只负责听懂问题、把它变成结构化参数，再解释已经算好的结果**——查数据、算统计、做预测全部由 Python + SQLite 完成，AI 不写 SQL、不碰数据库。
+[![Tests](https://img.shields.io/badge/tests-609%20passed-brightgreen.svg)](#13-跑测试)
+[![Python](https://img.shields.io/badge/Python-3.12-blue.svg)](https://www.python.org/)
+[![Flask](https://img.shields.io/badge/Flask-3.1.3-green.svg)](https://flask.palletsprojects.com/)
+[![ECharts](https://img.shields.io/badge/ECharts-5.5.1-orange.svg)](https://echarts.apache.org/)
 
-三个核心功能：
+> **一句话：用中文问校园数据 —— AI 只负责听懂问题、把答案讲成人话，所有统计与预测都由 Python + SQLite 算完。AI 不生成 SQL，不碰数据库。**
 
-| 功能 | 一句话说明 |
-|---|---|
-| **AI 找教室** | 说一句「周三下午帮我找一个 8 人、有投影的空教室」，返回候选空教室 + AI 解释（空闲状态是查询时用排课表实时算出来的） |
-| **食堂分析与预测** | 历史人流、等待时间、拥挤度、高峰时段，以及未来几天午餐人流预测（默认混合模型「0.5 上周同日 + 0.5 前 2~4 周同星期几」；已用留出法回测，5 天窗口 MAPE 3.31%，优于朴素基线；详见 [`scripts/backtest.py`](scripts/backtest.py)） |
-| **产教融合技能匹配** | 企业岗位技能需求 ↔ 专业课程技能覆盖：已覆盖技能、缺口技能、技能覆盖率与重要程度分布 |
+2026 第九届传智杯 · AI创新应用挑战赛 · 选题方向 6「校园/垂直社区全栈 MVP 平台」
 
-> 仓库：<https://github.com/CrestLune/campus-ai.git>
+![CampusAI 主界面：校园数据智能决策中枢](docs/ai-collaboration/images/day17-online-util-jobs.png)
+
+| 功能 | 你问什么 | 系统做什么 |
+|---|---|---|
+| **AI 找教室** | 「周三下午帮我找一个 8 人、有投影的空教室」 | 意图解析 → 参数白名单 → 查排课表实时算空闲 → 返回候选教室 + AI 解释 |
+| **食堂分析与预测** | 「今天中午哪个食堂最挤？要等多久？」 | 历史统计、高峰时段、等待时间、**未来午餐预测**（默认混合模型，5 天窗口 MAPE **3.31%**，优于朴素基线） |
+| **产教融合匹配** | 「计算机专业和岗位技能还差哪些？」 | 岗位技能需求 ↔ 课程覆盖：已覆盖 / 缺口 / 覆盖率（含重要度加权） |
+
+**快速开始（3 分钟跑起来，无需 API Key）**
+
+```powershell
+git clone https://github.com/CrestLune/campus-ai.git
+cd campus-ai
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe scripts\make_data.py
+.\.venv\Scripts\python.exe scripts\import_data.py
+.\.venv\Scripts\python.exe -m backend.app      # 终端 A：启动后端
+# 终端 B：浏览器打开 frontend\index.html（双击即可）
+# 跑测试：.\.venv\Scripts\python.exe -m pytest -q   → 609 passed
+```
+
+> 不填 API Key 也能完整运行：数据脚本、测试、离线快照演示全部可用（缺 Key 时 AI 解释自动降级为 Python 兜底文案，接口不报错）。填 Key 的方法见 [第 7 节](#7-配置-env)。
+
+**目录**：[架构总览](#架构总览) · [技术栈](#1-技术栈) · [环境与复现](#3-环境要求) · [API](#12-api-说明10-个接口) · [跑测试](#13-跑测试) · [AI 架构](#14-ai-架构一句话讲清) · [AI 协作记录](#15-prompts-和-docsaicollaboration-分别是干嘛的) · [常见问题](#17-常见问题)
+
+---
+
+## 架构总览
+
+```mermaid
+flowchart TD
+    U["用户 · 中文提问"]
+    P["① AI 意图解析<br/>prompts/intent_parser.md<br/>自然语言 → 结构化参数 JSON"]
+    V["② Python 参数校验<br/>backend/validate.py 白名单"]
+    Q["③ 查询与计算<br/>queries.py + classroom / forecast / industry<br/>统计 · 预测 · 集合运算"]
+    DB[("SQLite · 9 张表<br/>data/campus.db · 全部 ? 参数化")]
+    E["④ AI 结果解释<br/>prompts/*_insight_generator.md"]
+    R["用户 · 看到结果 + 解释"]
+
+    U --> P --> V --> Q --> DB
+    Q -->|"连接关闭之后才调用 AI"| E --> R
+
+    N["红线：AI 不访问数据库 · 不生成 SQL<br/>AI 不能修改计算结果（SHA-256 指纹校验）"]
+    E -.- N
+```
+
+**四条红线，每条都有测试锁定**：
+
+1. **AI 不访问数据库** —— 模型只拿到只读事实表；模型调用发生在 SQLite 连接关闭之后（测试断言时间线 `["connection_closed", "ai_called"]`）。
+2. **AI 不生成 SQL** —— 解释输出若出现 SQL 片段，整条退回 Python 兜底。
+3. **AI 不能修改计算结果** —— 产教链路解释前后比对 `results_fingerprint`（SHA-256），被改动直接抛错。
+4. **AI 故障不影响接口可用** —— 解释降级为 `local` 文案，接口仍返回 200。
 
 ---
 
@@ -29,7 +80,6 @@ git grep -nE 'sk-[A-Za-z0-9]{20,}' HEAD    # 期望：无输出
 我们**有意保留提交历史不改写**，以保证历次细粒度提交构成的演进链路完整可追溯——这既是本赛项「过程可复现性与演进链路」维度的直接要求，也让这次「自己发现、自己修复」的安全事件本身成为过程证据的一部分（见 `docs/ai-collaboration/Day01-项目初始化.md`、`Day02-架构审查.md`）。
 
 ---
-
 
 ## 1. 技术栈
 
@@ -144,6 +194,12 @@ pip install -r requirements.txt
 ```
 
 安装内容为 [`requirements.txt`](requirements.txt) 中固定的 19 个包（Flask 3.1.3、requests 2.34.2、python-dotenv 1.2.3、pytest 9.1.1 等）。
+
+> 如果官方源下载慢或 SSL 报错，可改用国内镜像：
+>
+> ```powershell
+> .\.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+> ```
 
 ---
 
@@ -330,6 +386,8 @@ pytest -q
 
 > 注意：`pytest` 必须在虚拟环境里执行；如果系统 Python 里没装 pytest，会报 `No module named pytest`，先激活 `.venv` 再跑。
 
+> 没有 `.env` / 没配 `AI_API_KEY` 的机器上，会有 **2 个**用例被跳过（它们是「密钥不泄漏」断言，见 `tests/test_intent.py` 的 `skipif`），此时结果是 **607 passed, 2 skipped**。有 Key 的机器上为 609 passed。两种都属正常。
+
 ---
 
 ## 14. AI 架构：一句话讲清
@@ -351,7 +409,7 @@ pytest -q
 三条红线（对应 AGENTS.md AI Rules）：
 
 1. **AI 不访问数据库、不生成 SQL**：模型只拿到查询结果构成的只读事实表，SQLite 连接在模型调用之前就已关闭；模型返回的解释若出现 SQL 片段（`_SQL_RE` 检查），整条退回 Python 兜底解释。
-2. **查询与计算全部由 Python 完成**：教室空闲是查询时用 `classrooms` 左连接该时段 `schedules` 实时算出来的，不落库；食堂的统计与预测、产教的集合运算与覆盖率加权也都在 Python 里做（预测只有均值与加减法，不训练任何模型）。
+2. **查询与计算全部由 Python 完成**：教室空闲是查询时用 `classrooms` 左连接该时段 `schedules` 实时算出来的，不落库；食堂的统计与预测、产教的集合运算与覆盖率加权也都在 Python 里做（预测用朴素法与近几周同星期均值的加权混合，不训练任何模型、不引入机器学习依赖）。
 3. **AI 故障不影响接口可用性**：解释阶段的 `source` 为 `ai` 或 `local`，AI 不可用/输出不合法时用 Python 兜底文案，接口仍返回 200。
 
 ---
@@ -385,6 +443,12 @@ pytest -q
 | 产教融合 | **软件工程专业的课程技能和企业岗位需求差在哪里？** | `/api/industry/gap`（或 `/api/industry/match`）→ Python 算覆盖率与缺口 → AI 解释 |
 
 更多可直接用的问句：`明天上午三四节想找一间能坐60人、带电脑的机房。`、`预测下周三中午二食堂会有多少人。`、`数据科学与大数据技术专业对口岗位最需要哪些技能？`
+
+| 找教室 | 食堂分析 |
+|---|---|
+| ![找教室：AI 返回候选空闲教室](docs/ai-collaboration/images/day16-room-search-live.png) | ![食堂分析：统计与预测结果](docs/ai-collaboration/images/day16-canteen-live.png) |
+
+![产教融合：岗位技能需求与课程覆盖缺口分析](docs/ai-collaboration/images/day12-industry-report.png)
 
 > 未配置 Key / 后端未启动时，这些问句会得到带「离线示例」标记的内置快照回答，仍然可以演示。
 
