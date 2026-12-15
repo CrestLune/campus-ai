@@ -16,7 +16,7 @@ CampusAI 用一句中文就能查校园数据：用户问「周三下午帮我�
 
 > **事实纪律**：本文按 `实测` / `原文档陈述` / `UNVERIFIED` 三级标注证据强度。凡是本次编写过程中真实执行过命令、读取过输出的结论，标为「实测」并给出命令行与输出；凡是来自仓库既有文档而未二次实测的，标为「原文档陈述」并给出文档位置；凡是无法核实的，**留空并标注**，绝不补编。
 >
-> 本次实跑过的唯一验证命令：`.\.venv\Scripts\python.exe -m pytest -q` → `598 passed`（先后三次实测：`8.55s` / `7.64s` / `7.65s`）。
+> 本次实跑过的唯一验证命令：`.\.venv\Scripts\python.exe -m pytest -q` → `609 passed`（2026-12-15 实测：`8.05s`）。
 
 ---
 
@@ -657,7 +657,7 @@ Prompt 是**代码资产**，不是笔记（`prompts/PROMPTS-README.md:28-32`、
 
 这条治理规则在 Git 历史里有直接体现：仓库中存在以 `prompt:` 为主体的提交类型，例如 `7660937` 与 `529af05` 的提交主题都是 `prompt: improve intent parsing robustness and add time resolver`（2026-09-27）——把 Prompt 修改单独成一次提交，便于回溯（见 11.3 节）。
 
-**一处已知的文档陈旧（如实记录）**：`prompts/PROMPTS-README.md:31` 写「确认 597 个用例仍然全绿」，而当前实际为 **598**。这个发现最初由 AI 在 Day18 会话中主动报出，随后由人工核实确认（`docs/ai-collaboration/Day18-README与陌生环境复现.md:69,75,186`），截至本文档编写时**尚未修正**。详见第 14 章不足 #1。
+**一处已知的文档陈旧（如实记录，2026-12-14 已修复）**：`prompts/PROMPTS-README.md:31` 曾写「确认 597 个用例仍然全绿」，而当时实际为 **598**；2026-12-14 已改为「以实际输出为准（当前 609 个）」。这个发现最初由 AI 在 Day18 会话中主动报出，随后由人工核实确认（`docs/ai-collaboration/Day18-README与陌生环境复现.md:69,75,186`）。
 
 **本章证据**：`prompts/PROMPTS-README.md`、`prompts/intent_parser.md`、`prompts/insight_generator.md`、`prompts/canteen_insight_generator.md`、`prompts/industry_insight_generator.md`、`backend/ai_parser.py:50,105-198,448-452`、`backend/classroom.py:55,531-533`、`backend/forecast.py:64-66,1067-1072`、`backend/industry.py:77-79,962-967`、`backend/validate.py:552`、`tests/test_intent.py:1049-1056`。
 
@@ -865,19 +865,19 @@ Day16 修复留下的三条规则（`Day16-稳定性检查.md:36,39,51`）：①
 
 ---
 
-## 10. 测试体系：598 个用例怎么分层
+## 10. 测试体系：609 个用例怎么分层
 
-**目标**：不只报「598 passed」，而是讲清这 598 个用例覆盖了哪些层、怎么保证离线可跑。
+**目标**：不只报「609 passed」，而是讲清这 609 个用例覆盖了哪些层、怎么保证离线可跑。
 
-### 10.1 真实结果：598 个用例全绿
+### 10.1 真实结果：609 个用例全绿
 
-**实测命令与输出**（项目根目录，项目虚拟环境）：`.\.venv\Scripts\python.exe -m pytest -q` → `598 passed`。
+**实测命令与输出**（项目根目录，项目虚拟环境）：`.\.venv\Scripts\python.exe -m pytest -q` → `609 passed`。
 
-本文编写期间先后跑了三次，三次都是 `598 passed`：**8.55s**（写大纲阶段）/ **7.64s**（写正文阶段复跑）/ **7.65s**（定稿前复跑）。采集计数也是 598：`pytest -q --collect-only` → `598 tests collected`。
+2026-12-15 实测三次，均为 `609 passed`（7.87s / 7.88s / 8.05s），采集计数 `pytest -q --collect-only` → `609 tests collected`。文档编写时（2026-10-07）为 `598 passed`（8.55s / 7.64s / 7.65s）；2026-12-14 新增混合预测模型与 11 条用例后变为 609。
 
-### 10.2 596 与 598 的差异必须写清楚
+### 10.2 607 与 609 的差异必须写清楚
 
-**结论：598 是「本机（`.env` 已配置 Key）跑出来的数字」；在没配 `.env` 的机器上会是 596 passed + 2 skipped。**
+**结论：609 是「本机（`.env` 已配置 Key）跑出来的数字」；在没配 `.env` 的机器上会是 607 passed + 2 skipped。**
 
 原因：`tests/test_intent.py` 中有 **2 个用例**以「真实 `AI_API_KEY` 存在」为执行条件（`pytest.mark.skipif`，读取逻辑在 `tests/test_intent.py:60-67`）：
 
@@ -886,8 +886,8 @@ Day16 修复留下的三条规则（`Day16-稳定性检查.md:36,39,51`）：①
 | `test_real_api_key_never_leaks_into_results`（`:988-996`） | 断言真实 Key 不出现在成功或失败的响应/结果里 |
 | `test_api_key_is_not_hardcoded_in_source`（`:999-1003`） | 断言真实 Key 没有被硬编码进 `ai_parser.py` / `validate.py` |
 
-- **本机 `.env` 有 Key** → 条件成立 → 两个用例**实际执行**并计入 → **598 passed**；
-- **陌生环境没配 `.env`** → 条件不成立 → 两个用例 **skip** → **596 passed, 2 skipped**。
+- **本机 `.env` 有 Key** → 条件成立 → 两个用例**实际执行**并计入 → **609 passed**；
+- **陌生环境没配 `.env`** → 条件不成立 → 两个用例 **skip** → **607 passed, 2 skipped**。
 
 **这不是缺陷，是设计**：这两个用例本身就是「Key 不泄漏」的断言，没有 Key 时无从断言，跳过是正确行为。但引用数字时**必须同时说明这个前提**，否则评审在自己机器上跑出 596 会以为对不上。另外，这两个用例即使执行也用 `FakeSession` 注入假响应（仍然离线），只检查「真实 Key 字符串有没有出现在任何输出里」。
 
@@ -899,14 +899,14 @@ Day16 修复留下的三条规则（`Day16-稳定性检查.md:36,39,51`）：①
 |---|---|---|
 | `tests/test_api.py` | 48 / 44 | **接口层**：真实 `app.test_client()`（`:74-76`），覆盖 4 个确定性接口、200/400/404/405/503、参数化查询注入安全、路由与业务分离、断言路由层不调用 AI |
 | `tests/test_classroom.py` | 66 / 39 | **端到端 + 单元**：完整走 解析→校验→查询→解释；`ast` 检查不 import sqlite3、不含 SQL（`:745-765`）；注入 `FakeExplainer`（`:183-195`）；与直连 `sqlite3` 的参考实现核对 |
-| `tests/test_forecast.py` | 45 / 32 | **单元（精确）+ 集成**：另建 84 天**合成库**（`:142-146`）对预测公式做精确断言；含「无 SQL、无 ML」断言（`:749,863`） |
+| `tests/test_forecast.py` | 56 / 41 | **单元（精确）+ 集成**：另建 84 天**合成库**（`:142-146`）对预测公式做精确断言；含「无 SQL、无 ML」断言（`:749,863`） |
 | `tests/test_industry.py` | 49 / 41 | **单元（合成）+ 接口集成**：覆盖率/覆盖与缺口/重要度；合成库 6 技能 / 4 课程 / 5 岗位（`:205-209`）；含对抗性 explainer（`:1053,1093`）与「AI payload 不含 SQL/表名/明细行」断言 |
 | `tests/test_intent.py` | 288 / 82 | **单元 + golden 集成**：`FakeSession`（`:84-96`）、配置、Prompt 文件、`response_format=json_object`、白名单校验、超时/网络/非 200/降级路径、40 条 golden 问句 |
 | `tests/test_time_resolver.py` | 70 / 31 | **纯单元**：时间冻结在 `ANCHOR = Anchor(today=2026-09-27, data_max_date=2025-11-14)`（`:25-27`），**从不调用 `date.today()`** |
 | `tests/test_import_data.py` | 32 / 32 | **导入单元/集成**：临时 CSV + 临时库上验证 9 张表、重复执行幂等、回滚、参数化 SQL、索引、错误信息 |
-| **合计** | **598 / 301** | — |
+| **合计** | **609 / 310** | — |
 
-**为什么用例数 598 ≠ 测试函数数 301？** 差额来自 `pytest.mark.parametrize` 展开：全仓库 30 处 parametrize 装饰器，其中 `test_intent.py` 占 16 处（82 个函数展开成 288 个用例）；其余差额分散在其他文件（如 `test_time_resolver.py` 31 个函数展开为 70 个用例）。**另注**：`scripts/test_ai.py` 名字里有 `test_` 但**不属于测试体系**——`pytest.ini:2` 的 `testpaths = tests` 把它排除在外（实测采集输出中 `scripts/` 零命中），它是手动排查 Key / 网关连通性的小工具（`:7,12`）。
+**为什么用例数 609 ≠ 测试函数数 310？** 差额来自 `pytest.mark.parametrize` 展开：全仓库 30 处 parametrize 装饰器，其中 `test_intent.py` 占 16 处（82 个函数展开成 288 个用例）；其余差额分散在其他文件（如 `test_time_resolver.py` 31 个函数展开为 70 个用例）。**另注**：`scripts/test_ai.py` 名字里有 `test_` 但**不属于测试体系**——`pytest.ini:2` 的 `testpaths = tests` 把它排除在外（实测采集输出中 `scripts/` 零命中），它是手动排查 Key / 网关连通性的小工具（`:7,12`）。
 
 ### 10.4 三层划分口径与隔离设计
 
@@ -918,7 +918,7 @@ Day16 修复留下的三条规则（`Day16-稳定性检查.md:36,39,51`）：①
 
 **测试资产 `golden_questions.json`**（13,483 字节）：`description` / `answer_field_conventions` / `intents` / `questions` 四个顶层键；**共 40 条问句**（`id` / `category` / `question` / `answer` 各 40 条，`note` 10 条，`must_be_unknown` 8 条），分 9 类（找教室 4、食堂 6、相对日期 4、模糊时间 4、人数表达 4、设备需求 4、产教 6、完全无关 6、能力边界 2）。既是测试数据，也是演示脚本（`README.md:362`）。
 
-### 10.5 「598 个用例全部离线，不联网」是怎么保证的
+### 10.5 「609 个用例全部离线，不联网」是怎么保证的
 
 这是 README 的一句强声明（`README.md:28,309`），本文核对后结论是**成立**：
 
@@ -934,7 +934,7 @@ Day16 修复留下的三条规则（`Day16-稳定性检查.md:36,39,51`）：①
 
 ### 10.6 已知不一致
 
-`prompts/PROMPTS-README.md:31` 仍写「确认 **597** 个用例仍然全绿」，实际为 **598**。该发现由 AI 在 Day18 会话中主动报出、人工核实确认（`Day18-README与陌生环境复现.md:69,75,186`），截至本文档编写时**尚未修正**（见第 14 章不足 #1）。另需说明：**架构红线的防退化断言**（如「模块不得 import sqlite3」）在 13.3.1 节统一列出，本节不重复。
+`prompts/PROMPTS-README.md:31` 曾写「确认 **597** 个用例仍然全绿」，2026-12-14 已改为「以实际输出为准（当前 609 个）」；该问题最初由 AI 在 Day18 会话中主动报出、人工核实确认（`Day18-README与陌生环境复现.md:69,75,186`）。另需说明：**架构红线的防退化断言**（如「模块不得 import sqlite3」）在 13.3.1 节统一列出，本节不重复。
 
 **本章证据**：本次实测的 `pytest -q` 与 `--collect-only` 输出、`tests/` 全部 7 个测试文件、`tests/conftest.py`、`tests/golden_questions.json`、`pytest.ini`、`README.md:297-316`、`docs/API.md:472-484`。
 
@@ -1029,7 +1029,7 @@ Copy-Item .env.example .env      # 填入 AI_API_KEY（不填也能跑离线演�
 python scripts\make_data.py      # 生成 9 个 CSV 到 data\raw
 python scripts\import_data.py    # 导入 data\campus.db（9 张表，10651 行）
 python backend\app.py            # 后端 http://127.0.0.1:5000
-# 另开窗口：双击 frontend\index.html ；再跑 pytest -q（598 passed）
+# 另开窗口：双击 frontend\index.html ；再跑 pytest -q（609 passed）
 ```
 
 ### 12.2 复现的四个可验证支点
@@ -1062,7 +1062,7 @@ python backend\app.py            # 后端 http://127.0.0.1:5000
 
 | 场景 | 不配 Key 时的行为 |
 |---|---|
-| 数据脚本 / 测试 | 完全正常（都不依赖 AI）；测试里 2 个 Key 相关用例会 skip → **596 passed + 2 skipped**（见 10.2） |
+| 数据脚本 / 测试 | 完全正常（都不依赖 AI）；测试里 2 个 Key 相关用例会 skip → **607 passed + 2 skipped**（见 10.2） |
 | `/api/classrooms/search` | 503 + `error.code = "ai_unavailable"`（消息带原因如 `missing_config`） |
 | `/api/canteens/trend` / `peak` / `forecast` | 200 + `explanation.source = "local"`，`explanation.error.code` 给出原因 |
 | `/api/industry/match` | 200 + `source = "local"`，**计算结果与覆盖率完全不受影响** |
@@ -1084,7 +1084,7 @@ python backend\app.py            # 后端 http://127.0.0.1:5000
 | 2 | `py -3.12 -m venv .venv` → 生成 `.venv` 目录（`:105-107`） | 7 | `python backend\app.py` → `Running on http://127.0.0.1:5000`（`:236`） |
 | 3 | `pip install -r requirements.txt` → 装完 19 个包（`:129`） | 8 | `GET /api/meta/semesters` → `{"status":"ok","data":{...}}`（`:239`） |
 | 4 | `.env` 变量数 → 恰好 5 个（`.env.example:1-9`） | 9 | 双击 `frontend\index.html` → 页面可打开、5 个按钮可用（无 Key 时 1 个显示离线示例）（`:245-249`） |
-| 5 | `python scripts\make_data.py` → 9 个 CSV + 8 组检查全过、退出码 0（`:172-181`） | 10 | `pytest -q` → **598 passed**（无 `.env` 时 **596 passed + 2 skipped**）（本次实测 + 10.2） |
+| 5 | `python scripts\make_data.py` → 9 个 CSV + 8 组检查全过、退出码 0（`:172-181`） | 10 | `pytest -q` → **609 passed**（无 `.env` 时 **607 passed + 2 skipped**）（2026-12-15 实测 + 10.2） |
 
 **本章证据**：`README.md:83-316,446-460`、`.env.example`、`.gitignore`、`docs/ai-collaboration/Day18-README与陌生环境复现.md`、`scripts/make_data.py`、`scripts/import_data.py`。
 
@@ -1174,7 +1174,7 @@ if not api_key:
 
 | # | 不足 | 现象与证据 | 影响 |
 |---|---|---|---|
-| 1 | `prompts/PROMPTS-README.md` 用例数陈旧 | 文档写「597 个用例」，实际 598（`prompts/PROMPTS-README.md:31`；`docs/ai-collaboration/Day18-…md:69,186`） | 一处数字漂移；评审若按该数字核对会疑惑 |
+| 1 | ~~`prompts/PROMPTS-README.md` 用例数陈旧~~ **已于 2026-12-14 修复** | 文档原写「597 个用例」，当时实际 598；2026-12-14 已改为「以实际输出为准（当前 609 个）」（`prompts/PROMPTS-README.md:31`） | 已修复 |
 | 2 | `prompts/PROMPTS-README.md` 的历史遗留描述与实测不符 | 文档声称有**转义残留**（`#`×9 / `.`×15 / `-`×26），实测 `prompts/*.md` 反斜杠数为 **0**；真正存在的是 `intent_parser.md` 的**多余空行**（323 行中 211 行为空行） | 文档可信度；`intent_parser.md` 直接阅读体验差 |
 | 3 | 部分协作记录的 Agent 回复是摘要而非逐字原文 | `docs/ai-collaboration/README.md:63-83` 自评表多处标注「⚠️ 摘要」 | 过程证据强度打折 |
 | 4 | 无认证 / 无鉴权 / 无速率限制；CORS 回显任意 Origin | `docs/PRD.md:137-162`（属非目标）、`backend/app.py:45-47` | 仅适合演示，不能直接上生产 |
@@ -1216,7 +1216,7 @@ if not api_key:
 
 ### 14.3 一句话总结
 
-这个项目最扎实的部分不是「用了大模型」，而是**把大模型关进了两道栅栏**：输入端用参数白名单，输出端用形状收敛 + （产教链路的）指纹校验；同时用 598 个离线用例把「AI 不许做什么」固化成断言。最不扎实的部分是**文档与数据**：两三处描述已过期（597 / 转义残留），数据本身全部是模拟的，且接口示例数字未在本文档中实跑复核——这两点已在上面逐条列出，不做隐藏。
+这个项目最扎实的部分不是「用了大模型」，而是**把大模型关进了两道栅栏**：输入端用参数白名单，输出端用形状收敛 + （产教链路的）指纹校验；同时用 609 个离线用例把「AI 不许做什么」固化成断言。最不扎实的部分是**数据**：数据本身全部是模拟的，且接口示例数字未在本文档中实跑复核——已在上面逐条列出，不做隐藏。
 
 **本章证据**：本文各章引用；`docs/PRD.md`、`docs/DATABASE.md`、`prompts/PROMPTS-README.md`、`docs/ai-collaboration/README.md`、`docs/ai-collaboration/Day16-稳定性检查.md`、`docs/ai-collaboration/Day18-README与陌生环境复现.md`、`README.md`、`backend/ai_parser.py`、`backend/forecast.py`、`backend/industry.py`、`frontend/index.html`。
 
@@ -1276,9 +1276,9 @@ if not api_key:
 | 4 | 预测可复算 → `/api/canteens/forecast` 取任一小时的 `base` / `weekday_adjustment` / `hour_adjustment` 手算 → 与 `predicted_people` 一致（注意 `floor(x+0.5)`） |
 | 5 | 双学期兜底 → `/api/classrooms/available?capacity=8&has_projector=1&weekday=3&period_start=5&period_end=8`（**不带** `semester`） → 200 且 `query.semester` 为库中最新学期 |
 | 6 | CORS 预检 → 带 `Origin: null` 的 `OPTIONS` 请求 → `Access-Control-Allow-Origin: null`、`Allow-Methods: GET, POST, OPTIONS` |
-| 7 | 测试计数 → `pytest -q` → 598 passed（无 `.env` 时 596 passed + 2 skipped） |
+| 7 | 测试计数 → `pytest -q` → 609 passed（无 `.env` 时 607 passed + 2 skipped） |
 
-> **说明**：第 7 项已在本文档中实测三次（`598 passed`，8.55s / 7.64s / 7.65s），其余 1–6 项为待补。上表不填任何未执行的数字，避免「看起来跑过」。
+> **说明**：第 7 项已实测（`609 passed`，2026-12-15 实测 7.87s / 7.88s / 8.05s；文档初稿时为 `598 passed`），其余 1–6 项为待补。上表不填任何未执行的数字，避免「看起来跑过」。
 
 ## 附录 D · 可复现性核验清单
 
@@ -1286,7 +1286,7 @@ if not api_key:
 
 ## 附录 E · 变更记录与证据强度说明
 
-**本文件版本与证据强度**：v1.2，2026-10-07 编写、2026-10-08 修订（同步 Day01–05 补写、Day20 记录与提交数 50）、2026-10-24 修订（GitHub 改名后链接同步，提交总数 52），对应末次提交 `34d857b`（2026-10-24，提交总数 52）。**已实测**：`pytest -q`（三次，均 598 passed）、`pytest --collect-only`（全量与逐文件）、`git log` / `rev-list --count` / `show --stat` / `status` / `ls-files`、`frontend/index.html` 行数与字节数、`prompts/*.md` 空行与反斜杠统计、`tests/` 网络调用扫描。**原文档陈述**：CSV 行数与字节数、数据库 10651 行、SHA-256 一致性、陌生人测试各项结果、`docs/API.md` 的接口示例数字、环境版本号。**留空/未核实**：附录 C.2 的 1–6 项；`frontend/` 的运行时渲染效果（ECharts 实际绘制）未执行验证。**本次修订执行**：`git commit` 已由助手按用户授权执行（2026-10-24 链接同步 `34d857b`；本文档同步修订将新增提交）；`make_data.py` / `import_data.py`（会覆盖数据文件）未执行。
+**本文件版本与证据强度**：v1.2，2026-10-07 编写、2026-10-08 修订（同步 Day01–05 补写、Day20 记录与提交数 50）、2026-10-24 修订（GitHub 改名后链接同步，提交总数 52）、2026-12-14 修订（新增混合预测模型与回测，测试 598→609，提交总数 57）。**已实测**：`pytest -q`（2026-12-15 三次，均 609 passed）、`pytest --collect-only`（全量与逐文件）、`git log` / `rev-list --count` / `show --stat` / `status` / `ls-files`、`frontend/index.html` 行数与字节数、`prompts/*.md` 空行与反斜杠统计、`tests/` 网络调用扫描。**原文档陈述**：CSV 行数与字节数、数据库 10651 行、SHA-256 一致性、陌生人测试各项结果、`docs/API.md` 的接口示例数字、环境版本号。**留空/未核实**：附录 C.2 的 1–6 项；`frontend/` 的运行时渲染效果（ECharts 实际绘制）未执行验证。**本次修订执行**：`git commit` 已由助手按用户授权执行（2026-10-24 链接同步 `34d857b`；本文档同步修订将新增提交）；`make_data.py` / `import_data.py`（会覆盖数据文件）未执行。
 
 ---
 
