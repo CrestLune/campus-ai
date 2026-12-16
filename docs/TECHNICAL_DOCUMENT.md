@@ -6,7 +6,7 @@
 
 ## 摘要
 
-CampusAI 用一句中文就能查校园数据：用户问「周三下午帮我找一个 8 人、有投影的空教室」，系统返回候选空教室与一段解释。它最核心的工程主张不是「用了大模型」，而是**把大模型的使用范围压到极小**——AI 只做两件事：**把自然语言变成结构化参数**（意图解析）、**把已经算好的结果讲成人话**（结果解释）。查数据、算统计、做预测、做集合运算全部由 Python + SQLite 完成；AI 不生成 SQL、不访问数据库、不改动计算结果。
+CampusAI 用一句中文就能查校园数据：用户问「周三下午帮我找一个 8 人、有投影的空教室」，系统返回候选空教室与一段解释。它最核心的工程主张不是「用了大模型」，而是**把大模型的使用范围压到极小**——AI 只做两件事：**把自然语言变成结构化参数**（意图解析：把问题归入 7 类 Intent 之一并抽取参数；Intent 即用户问题被归类到的业务类型，白名单为 `room_search` / `canteen_analysis` / `canteen_forecast` / `industry_skill_match` / `industry_skill_gap` / `dashboard_query` / `unknown`）、**把已经算好的结果讲成人话**（结果解释）。查数据、算统计、做预测、做集合运算全部由 Python + SQLite 完成；AI 不生成 SQL、不访问数据库、不改动计算结果。
 
 这份文档要回答三个问题：
 
@@ -94,7 +94,7 @@ CampusAI 用一句中文就能查校园数据：用户问「周三下午帮我�
 - 统计与预测必须有**唯一、可复现**的口径，否则同一问题两次问出不同答案，结论无法用于决策；
 - 接口必须**可测试**——若结果由模型现场生成，测试只能断言「像不像」，无法断言「对不对」。
 
-因此技术主张是：**用 AI 解决「听不懂人话」，用 Python 解决「算得准不准」**，两者之间用参数白名单硬隔开。
+因此技术主张是：**用 AI 解决「听不懂人话」，用 Python 解决「算得准不准」**，两者之间用参数白名单硬隔开。这里的**意图白名单**指 `validate.py:29-37` 的 `INTENTS` 常量，以及每个意图对应的参数字段白名单（`validate.py:90-151`）。
 
 ### 1.4 明确不做的事（非目标）
 
@@ -116,13 +116,13 @@ CampusAI 用一句中文就能查校园数据：用户问「周三下午帮我�
 |---|---|---|
 | AI 找教室 | **空间资源**（候选数 / 已占用数 / 空闲数 / 容量窗口） | `backend/classroom.py` |
 | 食堂拥挤分析与预测 | **时间资源**（人次 / 平均等待 / 拥挤度 / 峰值小时 / 预测人数） | `backend/forecast.py` |
-| 产教融合技能匹配 | **能力资源**（要求技能数 / 覆盖数 / 缺口数 / 覆盖率） | `backend/industry.py` |
+| 产教融合技能匹配 | **能力资源**（要求技能数 / 覆盖数 / 缺口数 / 覆盖率（覆盖数 ÷ 技能需求数，另有重要度加权版）） | `backend/industry.py` |
 
 「能算出确切数字」这条标准，把项目从「AI 聊天玩具」拉回到「决策辅助工具」：如果某个场景只能给出「很像」的回答，它就不适合作为核心功能。
 
 ### 2.2 场景一 · AI 找教室
 
-**用户怎么说**：「周三下午帮我找一个 8 个人、有投影的空教室。」**系统算什么**：把这句话解析成 `{capacity: 8, has_projector: true, weekday: 3, period_start: 5, period_end: 8}`，然后回答「哪些教室这个时段没课」。**关键技术点**：教室的**空闲状态不落库**，而是在查询时用 `classrooms` 左连接该时段的 `schedules` 实时算出来（`docs/DATABASE.md:58,169`）——排课一更新空闲结论立即正确，不会出现「排课改了但空闲标记没改」的脏数据。**输出**：候选教室列表 + `summary`（候选/已占用/空闲/容量窗口）+ AI 解释，失败时给 Python 兜底文案 + `hint[]` 放宽建议。**代码入口**：`routes.py:221` 的 `/api/classrooms/search` → `classroom.py` 的 `search_classrooms()`。
+**用户怎么说**：「周三下午帮我找一个 8 个人、有投影的空教室。」**系统算什么**：把这句话解析成 `{capacity: 8, has_projector: true, weekday: 3, period_start: 5, period_end: 8}`，然后回答「哪些教室这个时段没课」。**关键技术点**：教室的**空闲状态不落库**，而是在查询时用 `classrooms` 左连接该时段的 `schedules` 实时算出来（`docs/DATABASE.md:58,169`）——排课一更新空闲结论立即正确，不会出现「排课改了但空闲标记没改」的脏数据。**输出**：候选教室列表 + `summary`（候选/已占用/空闲/容量窗口）+ AI 解释，失败时给 Python 兜底解释（`explanation.source = "local"`：AI 不可用或输出不合法时由 Python 生成的解释文案）+ `hint[]` 放宽建议。**代码入口**：`routes.py:221` 的 `/api/classrooms/search` → `classroom.py` 的 `search_classrooms()`。
 
 ### 2.3 场景二 · 食堂拥挤分析与预测
 
@@ -145,30 +145,21 @@ method='additive'（原方法）：预测(t,h) = max(0, B + ΔW(weekday(t)) + Δ
 | 输出字段 | 含义 |
 |---|---|
 | `skill_demands` | 技能需求：岗位要求哪些技能、要多重要 |
-| `covered_skills` | 已覆盖技能 = 技能需求 ∩ 课程技能 |
-| `missing_skills` | 缺失技能 = 技能需求 − 课程技能（另有 `required_missing_skills`） |
-| `coverage_rate` | 技能覆盖率 = 覆盖数 / 技能需求数（另有重要度加权版） |
+| `covered_skills` | **覆盖技能**（已覆盖技能）= 技能需求 ∩ 课程技能 |
+| `missing_skills` | **缺口技能**（缺失技能）= 技能需求 − 课程技能（另有 `required_missing_skills`） |
+| `coverage_rate` | 技能覆盖率 = 覆盖数 / 技能需求数；加权覆盖率 = Σ 覆盖重要度 / Σ 需求重要度 |
 | `importance` | 技能重要程度：1..5 分 + 中文档位（核心/重要/较高/一般/次要）与分布 |
 
-- **关键技术点**：全部计算在 Python；AI 只解释，且解释前后用 SHA-256 指纹校验结果未被改动（`backend/industry.py:40-51`）。
+- **关键技术点**：全部计算在 Python；AI 只解释，且解释前后用 SHA-256 指纹（`results_fingerprint`：对结果关键字段做排序 JSON 后取 SHA-256，仅产教链路有）校验结果未被改动（`backend/industry.py:40-51`）。
 - **代码入口**：`backend/routes.py:328`（`/api/industry/gap`）与 `backend/routes.py:339`（`/api/industry/match`）→ `backend/industry.py` 的 `analyze_skill_gap()`。
 
 ### 2.5 三个场景如何在前端呈现
 
-前端是**单文件大屏** `frontend/index.html`（实测 2772 行 / 139,101 字节），由三部分组成：
-
-1. **5 个快捷按钮**（`frontend/index.html:606-610`），每个绑定一句真实问句，点击即走完整链路：
-   - 找空教室 → 「周三下午帮我找一个 8 人、有投影的空教室」
-   - 食堂拥挤预测 → 「今天中午哪个食堂最拥挤？需要等多久？」
-   - 技能缺口分析 → 「计算机科学与技术专业和岗位技能还差哪些？」
-   - 教室利用率 → 「本学期的教室利用率怎么样？」
-   - 岗位技能需求 → 「现在全校有多少个在招岗位？平均薪资多少？」
-2. **自由输入问答框**：直接输入任意校园问题，走 `/api/classrooms/search` 的意图解析链路。
-3. **图表区**：ECharts 画趋势折线、时段柱状、技能对比等，数据全部来自接口已算好的 `series` / `report`。
+前端是**单文件大屏** `frontend/index.html`（实测 2772 行 / 139,101 字节）：**5 个快捷按钮**（`frontend/index.html:606-610`）各绑定一句真实问句并走完整链路，**自由输入问答框**走 `/api/classrooms/search` 的意图解析链路，**图表区**用 ECharts 画接口已算好的 `series` / `report`。五个按钮的问句、接口映射、离线降级与双学期切换见第 9 章。
 
 ### 2.6 MVP 边界
 
-只实现三个核心功能；`docs/PRD.md:129-133` 明确写为 MVP 范围。前端空结果、AI 不可用、后端不可用三种情况都有确定行为（分别是放宽建议、Python 兜底文案、离线快照），不存在「白屏」状态。
+只实现三个核心功能；`docs/PRD.md:129-133` 明确写为 MVP 范围。前端空结果、AI 不可用、后端不可用三种情况都有确定行为（分别是放宽建议、Python 兜底解释（`explanation.source = "local"`）、离线快照（前端内置、后端不可达时使用的兜底数据，显示「离线示例」徽标）），不存在「白屏」状态。
 
 **本章证据**：`docs/PRD.md`、`README.md`、`docs/API.md`、`docs/DATABASE.md`、`backend/classroom.py`、`backend/forecast.py`、`backend/industry.py`、`frontend/index.html`、`tests/golden_questions.json`（40 条固化问句）。
 
@@ -209,7 +200,7 @@ method='additive'（原方法）：预测(t,h) = max(0, B + ΔW(weekday(t)) + Δ
 
 **（2）数据流单向。** 数据只能沿 `SQLite → Python → JSON → 图表/解释`流动，没有反向写入路径。`backend/db.py:5-9` 规定「只读查询，本模块不做任何写入」；三个计算模块不持有连接（不 `import sqlite3`），只能通过 `queries.py` 取数。
 
-**（3）AI 不可用不等于接口不可用。** 解释阶段 `explanation.source` 只会是 `ai` 或 `local`；AI 失败时用 Python 兜底文案，接口仍返回 200（食堂、产教），仅「意图解析不可用」的找教室接口返回 503（`README.md:416-429`）。这是**有意的不对称**：没有解析就不知道用户想查什么，而结果解释只是锦上添花。
+**（3）AI 不可用不等于接口不可用。** 解释阶段 `explanation.source` 只会是 `ai` 或 `local`；AI 失败时用 Python 兜底解释（`explanation.source = "local"`），接口仍返回 200（食堂、产教），仅「意图解析不可用」的找教室接口返回 503（`README.md:416-429`）。这是**有意的不对称**：没有解析就不知道用户想查什么，而结果解释只是锦上添花。
 
 ### 3.3 目录与分层映射
 
@@ -227,23 +218,11 @@ backend/
 ├── classroom.py / forecast.py / industry.py   三条业务链路的编排、计算与解释
 ```
 
-分层硬约束（`docs/API.md:27-39`）：`routes.py` **不含 SQL**；`queries.py` **不 import flask**（可被脚本与测试直接调用，不必起 Web 服务）；三个 AI 模块**不 import sqlite3、不写 SQL**。这三条不是口头约定，而是有 AST 级测试断言的（见 13.3.1 节）。
+分层硬约束（`docs/API.md:27-39`）：`routes.py` **不含 SQL**；`queries.py` **不 import flask**（可被脚本与测试直接调用，不必起 Web 服务）；三个 AI 模块**不 import sqlite3、不写 SQL**。这三条不是口头约定，而是有 AST 级测试断言的（见 6.8.1 节）。
 
 ### 3.4 反例对照：为什么不走「AI 直接生成 SQL」
 
 如果让 LLM 生成 SQL 并执行，会同时失去四样东西：**参数校验**（无法保证 `capacity` 是 1..1000 的整数）、**错误码契约**（前端无法区分「参数错了」与「真的没数据」）、**可测试性**（只能断言「回答像不像」，无法断言「数字对不对」）、**可复现性**（同一问题两次提问可能得到不同口径）。这正是 `AGENTS.md:133-138` 把「LLM 直接生成任意 SQL 并执行」列为**禁止项**的原因。
-
-### 3.5 一张图看懂职责边界
-
-```
-AI 层（唯一的不确定性来源）：① 听懂问题 → 结构化参数    ② 把算好的结果讲成人话
-        ↓ 只能输出 JSON 参数                    ↓ 只能输出文字解释
-Python 层（确定性）：白名单校验 → 取数 → 排序 / 统计 / 预测 / 集合运算
-        ↓ ? 参数化只读查询
-SQLite 层：data/campus.db（9 张表，只存事实）
-        ↓ 已算好的 JSON
-ECharts 层：前端大屏（只画图，不做业务计算）
-```
 
 **本章证据**：`README.md:318-340`、`backend/classroom.py:1-31`、`backend/forecast.py:1-38`、`backend/industry.py:1-53`、`backend/db.py`、`docs/API.md:27-39`、`AGENTS.md:83-146`。
 
@@ -255,113 +234,64 @@ ECharts 层：前端大屏（只画图，不做业务计算）
 
 ### 4.1 应用工厂
 
-`backend/app.py:54-64` 的 `create_app(db_path=None)` 是整个后端的组装点：
+`backend/app.py:54-64` 的 `create_app(db_path=None)` 是后端组装点：设置 `DATABASE`；`app.json.ensure_ascii = False`（中文直接输出）；`app.url_map.strict_slashes = False`（`/api/x` 与 `/api/x/` 等价）；注册 `/api` 蓝图、错误处理器与 CORS。三点：① `db_path` 可注入，测试能复制真实库到临时目录跑接口（`tests/test_api.py:67-71`）；② 数据库路径三级解析：显式参数 → `CAMPUS_DB_PATH` → 默认 `data/campus.db`（`db.py:23-25`）；③ `python backend/app.py` 直接运行也工作（`app.py:29-40` 补 `sys.path`），模块方式走相对导入。
 
-```python
-app.config["DATABASE"] = db_path or default_db_path()
-app.json.ensure_ascii = False       # 中文直接输出，便于人工核对与前端展示
-app.url_map.strict_slashes = False  # /api/x 与 /api/x/ 等价
-app.register_blueprint(api, url_prefix="/api")
-_register_error_handlers(app); _register_cors(app)
-```
+三种启动方式（`README.md:232-239`）：`python backend\app.py` / `python -m backend.app` / `$env:FLASK_APP="backend.app"; python -m flask run`。默认监听 `127.0.0.1:5000`，可用 `HOST` / `PORT` 覆盖（`app.py:42-43,160-161`）。
 
-三个细节：① **`db_path` 可注入**——这是测试能把真实库复制到临时目录后跑接口的前提（`tests/test_api.py:67-71`）；② **数据库路径三级解析**——显式参数 → 环境变量 `CAMPUS_DB_PATH` → 默认 `data/campus.db`（`db.py:23-25`）；③ **`python backend/app.py` 直接运行也能工作**——此时没有包上下文，`app.py:29-40` 会补 `sys.path`，模块方式运行时走相对导入分支。
+### 4.2 10 个 API：两类性格
 
-三种启动方式（`README.md:232-239`）：`python backend\app.py` / `python -m backend.app` / `$env:FLASK_APP="backend.app"; python -m flask run`。监听地址默认 `127.0.0.1:5000`（`DEFAULT_HOST` / `DEFAULT_PORT`，`app.py:42-43`），可用 `HOST` / `PORT` 覆盖（`:160-161`）。
+全部挂 `/api`、全部返回 JSON（`backend/routes.py`）。字段级契约（响应样例、排序、截断）以 [docs/API.md](D:\Projects\campus-ai\docs\API.md) 为准。
 
-### 4.2 10 个 API
+**确定性 5 个——纯 SQL + Python，完全没有 LLM 参与，可脱离 AI 独立工作：**
 
-全部挂在 `/api` 前缀下、全部返回 JSON（`backend/routes.py`）：
+| # | 接口（方法） | 做什么 |
+|---|---|---|
+| 1 | `/classrooms/available`（GET） | `queries.list_available_classrooms`：按人数、设备、教室类型、楼栋、星期/节次、学期筛空教室 |
+| 3 | `/canteens/stats`（GET） | `queries.canteen_stats`：日期、食堂、时段、top 时段统计 |
+| 7 | `/meta/semesters`（GET） | `queries.list_semesters`：学期清单 |
+| 8 | `/industry/skills`（GET） | `queries.industry_skills`：按行业/城市/专业/企业维度取技能需求 |
+| 9 | `/industry/gap`（GET） | `queries.industry_skill_gap`：`major` 必填的技能缺口（`min_importance`、`top`） |
 
-| # | 接口（方法） | 路由代码 | 业务函数 | 主要参数 |
-|---|---|---|---|---|
-| 1 | `/classrooms/available`（GET） | `routes.py:211` | `queries.list_available_classrooms` | `capacity`、`has_projector`、`has_computer`、`room_type`、`building`、`weekday`、`period_start/end`、`semester`、`limit` |
-| 2 | `/classrooms/search`（GET+POST） | `routes.py:221` | `classroom.search_classrooms` | `question`（必填，≤200）、`explain`（0/1，默认 1） |
-| 3 | `/canteens/stats`（GET） | `routes.py:243` | `queries.canteen_stats` | `date_from/date_to`、`canteen_id`、`time_slot`、`top_slots`（0..4） |
-| 4 | `/canteens/trend`（GET） | `routes.py:266` | `forecast.analyze_canteen`（trend） | 同 3 + `explain` |
-| 5 | `/canteens/peak`（GET） | `routes.py:277` | `forecast.analyze_canteen`（peak） | 同 3 + `peak_ratio`（0.1..1.0，默认 0.8）、`explain` |
-| 6 | `/canteens/forecast`（GET） | `routes.py:287` | `forecast.analyze_canteen`（forecast） | 同 3 + `target_date`、`horizon_days`（1..30，默认 3）、`explain` |
-| 7 | `/meta/semesters`（GET） | `routes.py:299` | `queries.list_semesters` | 无 |
-| 8 | `/industry/skills`（GET） | `routes.py:312` | `queries.industry_skills` | `dimension`（industry/city/major/company）、`industry`、`city`、`major`、`top` |
-| 9 | `/industry/gap`（GET） | `routes.py:328` | `queries.industry_skill_gap` | `major`（必填）、`industry`、`min_importance`（1..5）、`top` |
-| 10 | `/industry/match`（GET） | `routes.py:339` | `industry.analyze_skill_gap` | 同 9 + `question`（≤200）、`explain` |
+**接 AI 的 5 个——AI 只做意图识别与结果解释，参数仍由确定性校验把关：**
 
-字段级契约（响应样例、排序规则、截断语义）以 [docs/API.md](D:\Projects\campus-ai\docs\API.md) 为准，本文不重复抄写。**接口的两类性格**（`docs/API.md:5-8`）：**确定性接口**（1、3、7、8、9）纯 SQL + Python，**完全没有 LLM 参与**，可脱离 AI 独立工作；**接入 AI 的接口**（2、4、5、6、10）AI 只做意图识别与结果解释，其中接口 2 走全链路，接口 4/5/6/10 只走「解释」这一段（参数从查询串来）。**路由层三条实现约定**（`routes.py:31-115`）：`_ok(payload)` 统一成功外壳；`_run()` 统一「开连接 → 调业务 → 关连接」，业务函数不自己管连接；`_json_body()` / `_question_input()` / `_explain_flag()` 统一 POST/GET 取参，缺 `question` 或超长直接 400。
+| # | 接口（方法） | AI 位置 |
+|---|---|---|
+| 2 | `/classrooms/search`（GET+POST） | `classroom.search_classrooms`：`question`（≤200）走全链路：意图解析 + 结果解释 |
+| 4 | `/canteens/trend`（GET） | `forecast.analyze_canteen`：参数从查询串来，只解释 |
+| 5 | `/canteens/peak`（GET） | 同上（peak），只解释；`peak_ratio` 0.1..1.0 默认 0.8 |
+| 6 | `/canteens/forecast`（GET） | 同上（forecast），只解释；`horizon_days` 1..30 默认 3 |
+| 10 | `/industry/match`（GET） | `industry.analyze_skill_gap`：参数从查询串来；`question`（≤200）+ 解释 |
+
+路由三条约定（`routes.py:31-115`）：`_ok(payload)` 统一成功外壳；`_run()` 统一「开连接 → 调业务 → 关连接」，业务函数不管连接；`_json_body()` / `_question_input()` / `_explain_flag()` 统一取参，缺 `question` 或超长直接 400。
 
 ### 4.3 统一 JSON 错误处理
 
-**成功与失败的外壳**（`README.md:257-262`）：
+成功与失败同一外壳：`{"status":"ok","data":{...}}` / `{"status":"error","error":{"code":"invalid_parameter","message":"...","field":"weekday"}}`（`README.md:257-262`）。
 
-```json
-{ "status": "ok",    "data":  { "...": "..." } }
-{ "status": "error", "error": { "code": "invalid_parameter", "message": "...", "field": "weekday" } }
-```
+| HTTP | `error.code` | 触发条件 |
+|---|---|---|
+| 400 | `invalid_parameter` | 参数缺失或取值非法（`ValidationError`）；附 `field`，缺失必填时附 `available` |
+| 400 | `unsupported_intent` | 意图不是 `room_search`；`field=intent` |
+| 404 | `not_found` | 查询目标不存在（专业/学期/食堂） |
+| 405 | `method_not_allowed` | 方法不允许，消息列出可用方法 |
+| 503 | `database_unavailable` | 数据库文件缺失/无法打开 |
+| 503 | `ai_unavailable` | 意图解析不可用（缺 Key / 网络失败 / 输出非法） |
+| 500 | `database_error` | `sqlite3.Error` |
+| 500 | `internal_error` | 未预期异常兜底 |
 
-**完整错误映射表**（实现位置 `backend/app.py:98-155`）：
+集中在 `_register_error_handlers()`（`app.py:98-155`）：`ValidationError`→400、`NotFoundError`→404、`DatabaseUnavailableError`→503、`ClassroomSearchError`→自带 `status_code`（400 或 503）、`HTTPException`→405 及其他、`sqlite3.Error`→500 `database_error`、其余→500 `internal_error` 并 `logger.exception`。`field` 说「哪个参数错了」，`available` 说「能填什么」（`errors.py:10-15`）；如 `/api/industry/gap` 缺 `major` 时 400 直接带可选专业清单（`routes.py:139-162`）。
 
-| HTTP | `error.code` | 触发条件 | 处理位置（附字段） |
-|---|---|---|---|
-| 400 | `invalid_parameter` | 参数缺失或取值非法（`ValidationError`） | `app.py:108-110`、`errors.py:9-32`（`field`，缺失必填时附 `available`） |
-| 400 | `unsupported_intent` | 意图不是 `room_search` | `app.py:116-119`、`classroom.py:623`（`field=intent`） |
-| 404 | `not_found` | 查询目标不存在（专业/学期/食堂） | `app.py:112-114`、`errors.py:35-53`（`available`） |
-| 405 | `method_not_allowed` | 方法不允许，消息列出可用方法 | `app.py:126-134` |
-| 503 | `database_unavailable` | 数据库文件缺失/无法打开 | `app.py:121-124`、`db.py:33-40` |
-| 503 | `ai_unavailable` | 意图解析不可用（缺 Key / 网络失败 / 输出非法） | `app.py:116-119`、`classroom.py:604-617`（消息含原因） |
-| 500 | `database_error` | `sqlite3.Error` | `app.py:136-139` |
-| 500 | `internal_error` | 未预期异常兜底 | `app.py:141-144` |
+### 4.4 CORS：三个设计决定
 
-错误处理集中在 `_register_error_handlers()`（`app.py:105-144`），用一张「异常 → JSON」注册表把所有异常翻译完，路由与业务层都不自己拼错误响应：`ValidationError` → 400、`NotFoundError` → 404、`DatabaseUnavailableError` → 503；`ClassroomSearchError` → 用它自带的 `status_code`（400 或 503），把「意图不对」与「AI 不可用」区分开；`HTTPException` → 405 及其他（`valid_methods` 拼进消息）；`sqlite3.Error` → 500 `database_error`；其余 `Exception` → 500 `internal_error` 并记 `logger.exception`。
-
-**错误码设计原则**：`field` 告诉调用方「哪个参数错了」，`available` 告诉它「能填什么」（`errors.py:10-15`）。例如 `/api/industry/gap` 缺 `major` 时，400 里直接带可选专业清单，不必先撞一次 404（`routes.py:139-162` 的 `_require_major()`）。
-
-### 4.4 CORS 自实现
-
-不引入 `flask-cors`，因为需求只有一条：**让 `file://` 直接打开的前端（浏览器带 `Origin: null`）能发请求**（`app.py:45-51`）。实现是一个 `after_request` 钩子（`app.py:80-95`）：
-
-```python
-@app.after_request
-def add_cors_headers(response):
-    origin = request.headers.get("Origin")
-    if origin:
-        headers["Access-Control-Allow-Origin"] = origin        # 按请求回显，不写死 *
-        headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
-        headers["Access-Control-Allow-Headers"] = (
-            request.headers.get("Access-Control-Request-Headers") or "Content-Type")
-        headers["Access-Control-Max-Age"] = "600"               # 省掉重复预检
-    return response
-```
-
-三个设计决定：**回显 Origin 而不是写死 `*`**（写死等于把接口开放给任意站点）；**预检回显 `Access-Control-Request-Headers`**（浏览器要什么头就答应什么）；**`Vary: Origin`**（避免中间缓存把 A 站点的响应复用给 B 站点）。**对既有测试无侵入的原因**：只有浏览器跨域请求才带 `Origin`，`app.test_client()` 不带，钩子直接跳过（`app.py:70-72` 注释明确写了这一点）。
+不引入 `flask-cors`：需求只有一条——让 `file://` 打开的前端（`Origin: null`）能发请求。一个 `after_request` 钩子（`app.py:80-95`），只对带 `Origin` 的请求生效（`app.test_client()` 不带，既有测试无侵入）。三个决定：**回显 Origin 而不是写死 `*`**（写死等于开放给任意站点）；**预检回显 `Access-Control-Request-Headers`**（浏览器要什么头就答应什么）；**`Vary: Origin`**（避免中间缓存把 A 站响应复用给 B 站）。
 
 ### 4.5 连接管理与参数化查询
 
-**连接生命周期**（`db.py:47-58`）：
+`connection(db_path)` 上下文管理器（`db.py:47-58`）提交成功、异常回滚、finally 必关闭——Windows 下未关闭的 SQLite 连接会锁库。打开时显式 `PRAGMA foreign_keys = ON`（`db.py:42-43`）。`WhereBuilder`（`db.py:65-97`）按顺序拼 `col = ?`，列名与操作符由业务代码写死（常量），只有 `value` 来自外部且永远进 `params`；配套 `query_all` / `query_one` / `query_value`（`:99-114`）。结构上不存在「用户输入拼进 SQL」的路径。
 
-```python
-@contextmanager
-def connection(db_path):
-    conn = connect(db_path)
-    try:    yield conn; conn.commit()
-    except BaseException: conn.rollback(); raise
-    finally: conn.close()          # 退出必关闭
-```
+### 4.6 工程约束的落地
 
-「退出必关闭」不是洁癖：Windows 下未关闭的 SQLite 连接会锁住数据库文件。打开连接时还会显式执行 `PRAGMA foreign_keys = ON`（`db.py:42-43`），因为 SQLite 默认关闭外键约束。
-
-**参数化查询**：`WhereBuilder`（`db.py:65-97`）按顺序拼 `col = ?` / `col >= ?`，`column` 与 `operator` 由业务代码写死（常量），**只有 `value` 来自外部并且永远进 `params` 列表**；配套 `query_all` / `query_one` / `query_value`（`:99-114`）。这条设计从结构上消灭了「把用户输入拼进 SQL」的路径。
-
-### 4.6 工程约束的落地对照
-
-| `AGENTS.md` 约束 | 实际做法（位置） |
-|---|---|
-| 不使用 Vue / React | 原生 HTML/CSS/JS 单文件（`frontend/index.html`） |
-| 不使用 FastAPI | Flask 3.1.3 蓝图（`app.py:61`） |
-| 不使用 Docker / Redis / Kafka | 无容器/缓存/消息队列，SQLite 单文件（`requirements.txt`，19 个包） |
-| 不使用多智能体 | 单一 Intent Parser + 单一 Explainer，无 Agent 编排（`ai_parser.py`） |
-| 不引入不必要框架 | CORS 自己写（约 40 行），不装 `flask-cors`（`app.py:67-95`） |
-| 不进行大规模重构 | 每轮改动范围在协作记录中逐一列出（Day16 只动 `frontend/index.html`，见 `Day16-稳定性检查.md:8-9`） |
-
-**本章证据**：`backend/app.py`、`backend/routes.py`、`backend/db.py`、`backend/errors.py`、`docs/API.md`、`README.md:255-295`、`AGENTS.md:57-75`。
+不用 Vue/React（原生 HTML/CSS/JS 单文件）、FastAPI（Flask 3.1.3 蓝图）、Docker/Redis/Kafka（SQLite 单文件，`requirements.txt` 19 个包）、多智能体（单一 Intent Parser + 单一 Explainer）、不必要框架（CORS 自写约 40 行）；不大规模重构（Day16 只动 `frontend/index.html`，`Day16-稳定性检查.md:8-9`）。证据：`backend/app.py`、`routes.py`、`db.py`、`errors.py`、`docs/API.md`、`README.md:255-295`、`AGENTS.md:57-75`。
 
 ---
 
@@ -445,20 +375,7 @@ def connection(db_path):
 
 **（1）固定随机种子**：`SEED = 42`（`make_data.py:41`），实际播种 `random.seed(42)` 在 `main()` 内（`:1576`），依据 `AGENTS.md:149-157`。输出 9 个 CSV 到 `data/raw/`（写盘点 `:1591-1593`）。
 
-**（2）生成后自动跑 8 组检查**（`run_checks()`，`make_data.py:1560-1567`，任一失败退出码 1）：
-
-| # | 检查（代码位置） |
-|---|---|
-| 1 | 记录数检查（`:1123`） |
-| 2 | 空字段检查（`:1136`） |
-| 3 | 重复检查（`:1152`） |
-| 4 | 课表冲突检查（`:1191`） |
-| 5 | 教室容量与属性检查（`:1299`） |
-| 6 | 食堂档案 / 营业时间 / 高峰与模式检查（`:1349`） |
-| 7 | 课程 / 岗位技能关联检查（`:1463`） |
-| 8 | 可复现性检查（SHA-256 前 16 位）（`:1540`） |
-
-第 8 组就是「自己验自己可复现」：算一遍 9 个文件的 SHA-256 并比对。
+**（2）生成后自动跑 8 组检查**（`run_checks()`，`make_data.py:1560-1567`，任一失败退出码 1）：① 记录数（`:1123`）② 空字段（`:1136`）③ 重复（`:1152`）④ 课表冲突（`:1191`）⑤ 教室容量与属性（`:1299`）⑥ 食堂档案 / 营业时间 / 高峰与模式（`:1349`）⑦ 课程 / 岗位技能关联（`:1463`）⑧ 可复现性（SHA-256 前 16 位，`:1540`）——第 8 组自己验自己：算一遍 9 个文件的 SHA-256 并比对。
 
 **（3）期望行数写成脚本内断言**。`EXPECTED_COUNTS`（`make_data.py:480-491`）把期望行数固化在代码里，与 `README.md:185-195` 的 9 个 CSV 行数/字节数一致（classrooms 50/2570、courses 100/5848、schedules 1186/63270、canteens 5/673、meal_records 8480/421120、jobs 100/32581、skills 30/2522、course_skills 300/4861、job_skills 400/5352）。
 
@@ -502,11 +419,13 @@ INTENTS = ("room_search", "canteen_analysis", "canteen_forecast",
            "industry_skill_match", "industry_skill_gap", "dashboard_query", "unknown")
 ```
 
-`validate_intent()`（`:471-541`）做四件事：① 意图必须在 `INTENTS` 里，否则 `ValidationError("不支持的 intent")`（`:496`）；② 每个意图有一张**参数字段白名单**（`room_search` 见 `:90-104`，其余见 `:106-151`）；③ **白名单外的字段被丢弃**并在 `notes` 留痕（提示「意图 X 不支持参数 Y，已丢弃该条件」，`:509-513,526-530`）；④ 每个字段值都过 `reject_sql()` 做 SQL 片段检查（见 13.3）。
+`validate_intent()`（`:471-541`）做四件事：① 意图必须在 `INTENTS` 里，否则 `ValidationError("不支持的 intent")`（`:496`）；② 每个意图有一张**参数字段白名单**（`room_search` 见 `:90-104`，其余见 `:106-151`）；③ **白名单外的字段被丢弃**并在 `notes` 留痕（提示「意图 X 不支持参数 Y，已丢弃该条件」，`:509-513,526-530`）；④ 每个字段值都过 `reject_sql()` 做 SQL 片段检查（见 6.8）。
 
 **实际意义**：模型输出 `{"intent":"room_search","params":{"room_id":24}}` 时，`room_id` 不在白名单内会被直接丢掉——**AI 无法指定具体教室，只能指定条件**。边界细节：`room_search` 一个可用条件都没有时只给警告，只有传「空对象」才报错（`:531-539`）；`unknown` 不允许携带任何参数（`:499-500`）；`INTENT_ALIASES`（`:190-194`）与 `ALIASES`（`:162-186`）把口语化输出收敛到标准字段（`projector → has_projector`、`people → capacity`、`term → semester`、`end_period → period_end`）。
 
 **两层的关系**：Prompt 是「请守规矩」，白名单是「不守也没用」。只靠前者，一次幻觉就能穿透；只靠后者，模型会频繁产出被丢弃的字段、浪费一次调用。两层都需要。
+
+**第三道闸：职责不符即拒绝。** `classroom.py:83-91,619-626` → 意图不是 `room_search` 时返回 400 + `unsupported_intent`，消息说明这属于哪类问题。**前端配套**：无关问题明确拒答——Day16 修复前问「帮我推荐股票」会返回一段校园介绍，修复后明确回答「这个问题我不会，我只能回答教室、食堂、产教技能相关的问题」（`Day16-稳定性检查.md:26,45`）。
 
 ### 6.3 证明「AI 不生成 SQL」
 
@@ -514,7 +433,7 @@ INTENTS = ("room_search", "canteen_analysis", "canteen_forecast",
 
 **证据二：模型输出的解释会被反向检查。** `_SQL_RE`（三个模块各一份：`classroom.py:75`、`forecast.py:104`、`industry.py:135`，正则匹配 `select|insert|update|delete|drop|alter|create|attach|detach|pragma|union|truncate|exec` 与 `--` / `/*` / `*/`，`re.IGNORECASE`）匹配 SQL 关键字与注释符，命中即抛 `AIParserError(code="unsafe_explanation")`，**整条解释退回 Python 兜底文案**（`classroom.py:464-475`、`forecast.py:1002-1013`、`industry.py:892-903`）。注意这是**输出侧过滤**，不用来改写任何查询——检查对象只有模型返回的解释文本。
 
-**证据三：所有 SQL 都是 `?` 参数化的。** `WhereBuilder`（`db.py:65-97`）只拼接**由业务代码写死的列名与操作符**加占位符，值全部进 `params`（代码见 4.5 节）；参数入口另有一道 `validate.reject_sql()`（`validate.py:218-245`）拦截可疑取值（见 13.3）。这三条证据合起来的效果是：**AI 既拿不到数据库，也无法让 SQL 被改写**。
+**证据三：所有 SQL 都是 `?` 参数化的。** `WhereBuilder`（`db.py:65-97`）只拼接**由业务代码写死的列名与操作符**加占位符，值全部进 `params`（代码见 4.5 节）；参数入口另有一道 `validate.reject_sql()`（`validate.py:218-245`）拦截可疑取值（见 6.8）。这三条证据合起来的效果是：**AI 既拿不到数据库，也无法让 SQL 被改写**。
 
 ### 6.4 证明「AI 不直接访问数据库」
 
@@ -531,7 +450,7 @@ explanation = explain_result(result, hints, ...)   # ← 解释阶段：模型�
 
 `classroom.py:683-688` 的注释原文：「解释阶段：连接已关闭，模型只能看到事实表，没有任何查询能力」。同样结构见 `forecast.py:1178-1200`（报表在块内、解释在块后）与 `industry.py:1076-1100`（取数在块内、计算在块后、解释最后）。
 
-**第二个证据是导入边界**：三个模块都**不 `import sqlite3`、不写 SQL**，唯一取数入口分别是 `queries.list_available_classrooms`（`classroom.py:19-20`）、`queries.canteen_meal_grid`（`forecast.py:33-35`）、`queries.industry_skill_grid`（`industry.py:42-43`）。这条约束有 AST 级测试断言（`tests/test_classroom.py:745-765`、`test_forecast.py:749,863`、`test_industry.py:1202`），见 13.3.1 节。第三个证据是每个模块的 `_SQL_RE` 复查（见 6.3）——模型即使「想」输出 SQL，也会被拦下并降级。
+**第二个证据是导入边界**：三个模块都**不 `import sqlite3`、不写 SQL**，唯一取数入口分别是 `queries.list_available_classrooms`（`classroom.py:19-20`）、`queries.canteen_meal_grid`（`forecast.py:33-35`）、`queries.industry_skill_grid`（`industry.py:42-43`）。这条约束有 AST 级测试断言（`tests/test_classroom.py:745-765`、`test_forecast.py:749,863`、`test_industry.py:1202`），见 6.8.1 节。第三个证据是每个模块的 `_SQL_RE` 复查（见 6.3）——模型即使「想」输出 SQL，也会被拦下并降级。
 
 ### 6.5 最强的一条红线：AI 不能修改计算结果
 
@@ -575,6 +494,26 @@ explanation = explain_result(result, hints, ...)   # ← 解释阶段：模型�
 **为什么温度是 0**：意图解析需要「同一句话稳定落到同一意图与同一参数结构」，温度非 0 会让同一问题在不同时刻得到不同参数，破坏可复现性；配合 `response_format=json_object` 把输出空间压到最小。
 
 **一处工程现状**：三处 AI 调用点各自实现了同一套 HTTP 细节（`classroom.py:554`、`forecast.py:1093`、`industry.py:988`），而非共用 `ai_parser` 里的函数。这是一致性的重复，可列为可选重构点，但 `AGENTS.md:75` 明确「不进行大规模重构」，因此只适合在独立任务中谨慎处理。
+
+### 6.8 注入与越权防护：参数闸门与防退化测试
+
+**参数入口 SQL 片段闸门**：`validate.reject_sql()`（`validate.py:235-245`）用 `_SQL_RE`（`:218-223`）拦截注释符 `--` / `/*` / `*/`、分号 `;`、SQL 关键字（`select|insert|update|delete|drop|alter|create|attach|detach|pragma|union|truncate|grant|exec`）以及 `or/and x = y` 形态，命中即 `ValidationError("参数 X 含疑似 SQL 片段，已拒绝")`；作用于 `intent`（`:399`）、文本字段（`:306`）、`semester`（`:359`）与被丢弃的未知字段值（`:511`）。数据访问层全参数化见 4.5，模型输出复查见 6.3，「AI 拿不到任何数据访问能力」见 6.4，结果完整性见 6.5。
+
+#### 6.8.1 防退化测试：把架构红线变成可执行断言
+
+**红线不靠 Code Review 记忆维持，违反即测试失败**：解析器不得 import `sqlite3` / `backend.db`、源码不得出现 SQL（`test_intent.py:1096-1126`）；`validate.py` 不得 import `sqlite3` / `backend.db` / `requests`（`:1129-1141`）；`classroom.py` 不 import `sqlite3` 且唯一查询入口是 `list_available_classrooms`（`test_classroom.py:745-765`）；`industry.py` 同类断言（`test_industry.py:1202`）；`forecast.py` 同类断言含「无 ML」（`test_forecast.py:749,863`）；导入器只依赖标准库、与网络库集合不相交（`test_import_data.py:607-611`）；产教链路对抗性测试让 explainer 试图篡改结果、断言指纹校验抛错（`test_industry.py:1053,1093`）；真实 Key 不出现于任何结果/错误、不被硬编码（`test_intent.py:988-1003`）。
+
+### 6.9 参数校验边界
+
+**意图参数白名单与范围**（`validate.py:90-104`，以 `room_search` 为例）：`weekday` 1..7、`period_start`/`period_end` 1..12、`capacity` 1..1000、`has_projector`/`has_computer` 布尔、`room_type` 枚举、`building` ≤50、`limit` 1..100。
+
+**路由层另有接口级上限**（与意图层不完全相同——**两层各管一段，不要混为一谈**）：`capacity` 1..100000（`routes.py:61`）、`limit` 1..100 默认 10（`:72`）、`question` ≤200 字符（常量在 `classroom.py:60`、`forecast.py:95`、`industry.py:112`；执行处 `routes.py:99-105`、`classroom.py:131`、`forecast.py:181`、`industry.py:189`）、`horizon_days` 1..30 默认 3（`routes.py:174-180`）、`peak_ratio` 0.1..1.0 默认 0.8（`:181-187`）、`min_importance` 1..5 默认 1（`:121`）、`top` 1..100 默认 20/10（`:122,323`）。
+
+**跨字段规则**（`validate.py:448-468`）：`period_end >= period_start`、`date_to >= date_from`、`canteen_forecast` 不允许同时给 `target_date` 与 `date_to`。
+
+**学期形状**：`_SEMESTER_RE = ^\d{4}-\d{4}-[12]$`，先剥掉「学期 / 学年 / semester / term」后缀再匹配（`validate.py:213-215,327-359`）。**注意这里只校验形状，不校验库里是否存在**——存在性由业务层负责（设计理由见 `validate.py:330-331`），这样「形状不对」在解析层就 400，而不会拿一个格式合法的假学期去查库报 404。
+
+**其它对外约定**：空串参数（`?a=`）按「未传」处理（`README.md:264`）；**无数据返回 200 + 空数组**（「查得到，只是没有」），只有参数非法才 4xx（`docs/API.md:44-48`），避免把「没有结果」和「请求错了」混为一谈；专业名支持等价参数名 `major` / `major_name` / `profession` / `department` / `skill`（`routes.py:126-136`）。
 
 **本章证据**：`AGENTS.md:83-147`、`ai_parser.py`、`classroom.py`、`forecast.py`、`industry.py`、`validate.py`、`db.py`、`docs/API.md`、`README.md:318-340`。
 
@@ -648,12 +587,7 @@ return unescape_prompt(prompt) if unescape else prompt
 
 ### 7.5 治理规则
 
-Prompt 是**代码资产**，不是笔记（`prompts/PROMPTS-README.md:28-32`、`AGENTS.md:177-189`）：
-
-1. 改动会影响线上行为，**必须走 Git 留痕**；
-2. 改动后必须跑 `pytest -q`，确认全量用例仍然全绿；
-3. 不要把「我给 Agent 下过什么指令」这类对话记录写进本目录；
-4. 不要在本目录存放临时稿、草稿、截图。
+Prompt 是**代码资产**，不是笔记（`prompts/PROMPTS-README.md:28-32`、`AGENTS.md:177-189`）：① 改动会影响线上行为，**必须走 Git 留痕**；② 改动后必须跑 `pytest -q`，确认全量用例仍然全绿；③ 不把「我给 Agent 下过什么指令」这类对话记录写进本目录；④ 不存放临时稿、草稿、截图。
 
 这条治理规则在 Git 历史里有直接体现：仓库中存在以 `prompt:` 为主体的提交类型，例如 `7660937` 与 `529af05` 的提交主题都是 `prompt: improve intent parsing robustness and add time resolver`（2026-09-27）——把 Prompt 修改单独成一次提交，便于回溯（见 11.3 节）。
 
@@ -663,42 +597,11 @@ Prompt 是**代码资产**，不是笔记（`prompts/PROMPTS-README.md:28-32`、
 
 ---
 
-## 8. 三个核心流程详述
+## 8. 三个核心流程
 
-**目标**：每个流程都给出「输入 → 校验 → SQL/计算 → 输出 → AI 位置」的完整可核验链条。
+**目标**：只留一个真实 Bug 修复样本和三张「输入 → 校验 → 计算 → 输出」流程表；逐函数、逐行号的证据见 3.1 与 6.3/6.4 节。
 
-### 8.1 流程一：AI 找教室
-
-**实现文件**：`backend/classroom.py`（编排与解释）、`backend/queries.py`（查询）、`backend/ai_parser.py`（解析）、`backend/validate.py`（白名单）、`prompts/intent_parser.md` + `prompts/insight_generator.md`。
-
-#### 8.1.1 端到端链路
-
-```
-question（自然语言）
-  → routes.py:221 classrooms_search() → classroom.py:640 search_classrooms()
-  → check_question()（长度 ≤200，:124-136）→ _parse_question()（:597-627）
-      → IntentParser.parse()（ai_parser.py:492-508）→ call_api() → parse_response_text()
-        → extract_json_object() → _resolve_payload_dates() → time_resolver.resolve()
-      → validate_intent() 白名单（validate.py:471-541）
-  → validate_room_params() 业务校验（classroom.py:146-216）
-  → with connection(): queries.list_available_classrooms()（queries.py:83-212）
-      + build_hints()（仅在空结果时，classroom.py:344-370）
-  ← 连接关闭
-  → explain_result() → ResultExplainer.explain()（classroom.py:577-590）
-  → 封装为 {intent, params, query, total, summary, rooms, hint, notes, explanation}
-```
-
-链路中有两处「解析失败即中止」的分支（`classroom.py:602-626`）：解析整体不可用（缺 Key、网络失败、输出不合法）→ 抛 `ClassroomSearchError(code="ai_unavailable", status_code=503)`；解析成功但意图不是 `room_search`（例如问了食堂）→ 抛 `ClassroomSearchError(code="unsupported_intent", status_code=400)`，并在消息里提示这属于哪类问题（`INTENT_LABELS`，`:83-91`）。
-
-#### 8.1.2 业务层校验（第二道校验，比白名单更具体）
-
-`validate_room_params()`（`:146-216`）在意图白名单之外补了业务规则：① 与「教室空闲」无关的字段被丢弃并给警告——`date` / `date_text` / `date_range_text`（常量 `_IGNORED_ROOM_FIELDS`，`:94`，处理在 `:173-180`），理由是教室按**星期 + 节次**定位空闲、不按具体日期（`:93` 注释）；② 至少要有一个可用筛选条件，否则报错（`:163-167,182-186`）；③ **只给 `weekday` 不给节次**时无法判断空闲，直接 `ValidationError`（`:191-196`）；④ 节次只给一端时按同一节处理（`:197-200`）；⑤ 最终查询条件由代码拼装，`status` 固定 `available`，`limit` 缺省 `DEFAULT_RESULT_LIMIT = 10`（`:202-215`，常量在 `:62`）。
-
-#### 8.1.3 查询三步与排序
-
-详见 5.3 节的 SQL。排序规则在 `queries.py:173-180`：`room["_capacity_gap"] = max(0, row["capacity"] - capacity) if capacity else 0`，然后 `rooms.sort(key=lambda r: (r["_capacity_gap"], r["capacity"], r["floor"] or 0))`——即**先「刚好够用」**（容量超出需求最少的优先），再容量升序，再楼层升序（低楼层优先）。`limit` 只截断 `rooms` 数组，`total` 始终是完整命中数（`docs/API.md:84`）。
-
-#### 8.1.4 双学期兜底（本项目的一个真实修复）
+### 8.1 真实 Bug 修复样本：双学期兜底
 
 **问题是什么**：库里有两个学期的排课数据之后，前端请求**从不带 `semester`**（用户问句里也常常没有学期），而旧逻辑要求「指定 `weekday` 时必须同时提供 `semester`」——结果招牌问句**必然返回 400**。
 
@@ -706,101 +609,23 @@ question（自然语言）
 
 **关键表述**：后台**并不存在**「请求的学期没数据就换另一个学期重试」的逻辑——后端要么用最新学期、要么报错，「回退」是前端快照层面的行为。另一个容易混淆的命名：`SEMESTER_PENDING = '2026-2027-1'`（`index.html:1008`）是**业务预留学期**（库里暂无排课数据），被选中时走上面的「回退提示」分支，与「双学期兜底」不是同一件事。**历史证据**：commit `dd56c8f`（`fix: resolve semester fallback for dual-semester data`，2026-10-03），改动 `backend/queries.py` 与 `tests/test_api.py`（本文实测 `git show --stat`）——「真实 Bug → 真实修复 → 测试加固」的完整闭环样本。
 
-#### 8.1.5 空结果放宽建议（`hint[]`）
+### 8.2 流程一：AI 找教室
 
-当查询命中 0 间教室时，系统不让模型猜「可能是因为…」，而是**再查一次 SQLite**给出可执行建议（`classroom.py:28-29`）：① 6 类候选放宽（`_relaxation_probes`，`:294-341`）——去掉设备条件、去掉人数、去掉教室类型、去掉楼栋、节次前移 1 节、节次后移 1 节；② 每个候选都重查一次数据库且**只取 `limit=1` 的计数**（`_probe_total`，`:279-285`；遇校验错误或不存在返回 0，不让提示本身失败）；③ 上限 `MAX_RELAXATION_PROBES = 4`（`:68`，执行处 `:352-353`）；④ 全部候选无果时给通用提示（`:365-369`）。
+| 输入 | 校验 | 计算 | 输出 |
+|---|---|---|---|
+| `question`（≤200 字符，自然语言）；可抽参数：`capacity`、`has_projector`、`has_computer`、`room_type`、`building`、`weekday`、`period_start/period_end`、`semester`、`limit` | Prompt 7 意图白名单 → `validate_intent()` 参数字段白名单（白名单外字段丢弃并在 `notes` 留痕，故 AI 不能指定 `room_id`）；`validate_room_params()`：丢弃日期字段（`date`、`date_text`、`date_range_text`，空闲按星期+节次不按日期）、至少要一个可用条件、只给 `weekday` 不给节次直接 `ValidationError`、节次只给一端按同一节；`status` 固定 `available`，`limit` 缺省 `DEFAULT_RESULT_LIMIT = 10` | 三步：候选集 → 冲突集（区间相交）→ Python 差集（见 5.3）；排序先「刚好够用」：`_capacity_gap` 升序 → `capacity` 升序 → `floor` 升序；`limit` 只截断 `rooms`，`total` 仍为完整命中数；0 命中再查 SQLite 出 `hint[]`：6 类放宽（去设备、去人数、去教室类型、去楼栋、节次前移/后移 1 节），每次 `limit=1` 计数，最多 `MAX_RELAXATION_PROBES = 4` 个，全部无果给通用提示 | `intent`、`params`（校验后的意图参数）、`query`、`total`、`summary`（候选/已占用/空闲/容量窗口）、`rooms[]`、`hint[]`、`notes[]`、`explanation{text, summary, highlights, suggestions, source, error}`；错误：400 `unsupported_intent` / `invalid_parameter`，503 `ai_unavailable` |
 
-这样得到的提示是「不限制人数时，同一时段有 14 间空教室，但可能坐不下 1000 人」这种**有数据支撑**的建议，而不是模型的推测。
+### 8.3 流程二：食堂预测
 
-#### 8.1.6 输出结构与错误码
+| 输入 | 校验 | 计算 | 输出 |
+|---|---|---|---|
+| `date_from/date_to`、`canteen_id`、`time_slot`、`top_slots`（0..4）、`explain`；`question` ≤200；高峰 `peak_ratio`（0.1..1.0，默认 0.8）；预测 `target_date`、`horizon_days`（1..30，默认 3），时段默认 `LUNCH_SLOT = "lunch"` | 日期、时段、`horizon_days`、`peak_ratio` 非法 → 400；`canteen_id` 不存在 → 404（附 `available` 食堂名） | 三张报表共用数据底座：先聚**客流单元**——同一日期 + 同一小时的多条记录（多食堂）合计成一条再统计，故 `avg_people` 随筛选变化（单食堂 = 该食堂小时均，不限 = 全校小时均总；不写明则「平均 583.9 人」这类数字会被误读）。**趋势**：前后半段日均比较，变化率在 ±`FLAT_TOLERANCE`（0.05）内为 `flat`。**高峰**：从峰值小时向两侧吸收相邻且 `avg_people >= 峰值 × peak_ratio` 的小时，纯比较不做回归，窗口右端点 +1 小时。**预测**：`hybrid` = 0.5 × naive（上周同日合计）+ 0.5 × recent（前第 2~4 周同星期几有记录的日子均值），缺一项用另一项；逐小时按 additive 小时形状用最大余数法拆、求和恒等于合计。`additive` = max(0, B + ΔW + ΔH)，取整用 `floor(x + 0.5)`。回测 5 天留出 MAPE：additive 5.12% / 朴素法 4.41% / hybrid 3.31%；recent 从第 2 周起算：若重复计入第 1 周，同一点在 0.5×naive + 0.5×recent 里的权重会变成 0.75；1~4 周时 hybrid 3.18% 属重复计权，不作默认 | 趋势 `direction`（`up`/`down`/`flat`）+ `compared_days`、`first_half_avg`、`second_half_avg`、`change_rate`；高峰 `window.label`（如 `11:00-13:00` 表示 11 点与 12 点两个小时）；预测逐小时 `base` / `weekday_adjustment` / `hour_adjustment`、回显实际 `method`，另有逐日 `naive_people` / `recent_people` / `hybrid_source`、`fallback_dates[]`，逐小时 `additive_people` / `hour_share`；无历史数据 → `predictions: []` + `notes`。口径陷阱：`hours[].avg_people` 是每小时均值，`slots[].avg_people_per_day` 是每天该时段合计均值，字段名故意不同 |
 
-响应字段（`docs/API.md:109-141`）：`intent`（固定 `room_search`）、`params`（**校验后**的意图参数）、`query`（回显查询口径）、`total`（完整命中数，不受 limit 影响）、`summary`（候选/已占用/空闲/容量窗口）、`rooms[]`、`hint[]`（空结果放宽建议，由 `build_hints` 再查库）、`notes[]`（解析层丢弃提示、limit 截断说明、已知语义缺口）、`explanation{text, summary, highlights, suggestions, source, error}`。错误：400 `unsupported_intent`（问的不是找教室）、400 `invalid_parameter`、503 `ai_unavailable`（`:143-147`）。
+### 8.4 流程三：产教技能匹配
 
-### 8.2 流程二：食堂预测
-
-**实现文件**：`backend/forecast.py`（统计、预测、解释）、`backend/queries.py`（取数 `canteen_meal_grid`）、`prompts/canteen_insight_generator.md`。
-
-#### 8.2.1 统一口径：先聚「客流单元」
-
-三张报表（趋势 / 高峰 / 预测）共用同一份数据底座（`forecast.py:27-31`）：**先把「同一日期 + 同一小时」的多条记录（多食堂）合计成一个客流单元，再对所有均值做统计**。因此 `avg_people` 的含义随筛选变化：指定单个食堂时 = 该食堂该小时平均人流；不指定时 = 全校该小时平均总人流。这个口径差异必须写明，否则「平均 583.9 人」这类数字会被误读。
-
-#### 8.2.2 预测公式与实现
-
-公式（`docs/API.md:278-299`、`forecast.py:14-29`）：
-
-```
-method='hybrid'（默认）
-  naive(t)  = 上周同日（t − 7 天）的实际当日合计客流；无记录为 None
-  recent(t) = 前第 2~4 周中同一星期几、有记录的那些日子的平均；无记录为 None
-  合计(t)   = 0.5 × naive(t) + 0.5 × recent(t)；缺一个就只用另一个，都缺则回退 additive
-  逐小时    = 按 additive 的小时形状用最大余数法拆分（求和恒等于合计）
-
-method='additive'（原方法）
-  B = 训练窗口内「同一日期 + 同一小时」客流的算术平均
-  ΔW(w) = 星期 w 的历史平均 − B ；ΔH(h) = h 点的历史平均 − B
-  预测(t, h) = max(0, B + ΔW(weekday(t)) + ΔH(h))
-```
-
-`recent` 从第 2 周起算是刻意的：第 1 周就是 `naive` 那一天，若重复计入 recent，
-同一个数据点在 `0.5×naive + 0.5×recent` 里的实际权重会变成 0.75，模型会过度依赖
-上周同日的偶然波动。回测数据（`scripts/backtest.py`，窗口 2025-09-01~2025-11-14）：
-MAPE additive 5.12% / 朴素法 4.41% / hybrid 3.31%（5 天留出）；
-改为 1~4 周时 hybrid 是 3.18%，但那是同一数据点重复计权的结果，不作为默认。
-
-additive 实现细节（`forecast.py::_additive_forecast_report`，`:706-817`）：取时段缺省 `LUNCH_SLOT = "lunch"`（`:655,77`）→ `_scoped_cells()`（`:310-320`）聚客流单元 → `_mean(cells.values())` 得基准均值 `B`（`:659-660`，无数据时 `None`）→ `_samples_by_weekday()` / `_samples_by_hour()` 得星期与小时均值（`:360-373`）→ 星期修正 `weekday_avg.get(wd, base) - base`（`:702`，缺样本时为 0 并追加 note）→ 时段修正 `hour_avg.get(h, base) - base`（`:706`）→ **唯一的非负截断** `max(0.0, base + wd_adj + h_adj)`（`:707`）→ `_round_people()` 取整（`:119-125,708`）→ 各小时求和得日合计（`:709`）。起始日由 `_forecast_start_date()`（`:640-651`）决定（显式 `target_date` → 训练窗口最后一天 +1 → 今天），天数默认 3、上限 30（`:79-80`）。
-
-取整**刻意不用 `round()`** 而用 `floor(x + 0.5)`，避免 .5 上的银行家舍入抖动（注释在 `:121-124`）。
-
-**三件事让预测可被检验**：① 每小时都返回 `base` / `weekday_adjustment` / `hour_adjustment`，可原地复算（`docs/API.md:320`）；② 没有历史数据时返回 `predictions: []` + `notes` 说明（`forecast.py:733-737`），**不硬凑数字**；③ `method` 字段回显本次**实际使用**的方法（`METHOD_NAMES`，`:91-94`）：`params['method']='additive'` 时是原「历史同期平均值 + 星期修正 + 时间段修正」，默认 `hybrid` 时是混合模型名，前端与 AI 解释都能据此说明口径。混合模型另有 `forecast.hybrid`（权重 `0.5/0.5`、`recent_start_week=2`、`fallback_dates[]`）与逐日 `naive_people` / `recent_people` / `hybrid_source` 可原地复算，逐小时另有 `additive_people`（加法模型给的权重）与 `hour_share`（该小时占比）。
-
-#### 8.2.3 趋势判定与高峰区间
-
-**趋势**：`trend.direction` 取 `up` / `down` / `flat`——把序列按前后半段比较日均人流，变化率在 ±`FLAT_TOLERANCE`（`0.05`，`forecast.py:85-86`）内即为 `flat`（`docs/API.md:233`），另有 `compared_days` / `first_half_avg` / `second_half_avg` / `change_rate` 便于核对。**高峰**：算法是**纯比较，不做回归**（`docs/API.md:247-249`）——从峰值小时向两侧扩张，只吸收**逐个小时相邻**且 `avg_people >= 峰值 × peak_ratio` 的小时；`peak_ratio` 默认 `0.8`、范围 `0.1..1.0`（`forecast.py:81-84`）；`window.label` 右端点已 +1 小时，例如 `"11:00-13:00"` 表示 11 点与 12 点这两个小时。
-
-#### 8.2.4 字段口径陷阱与错误码
-
-`hours[].avg_people` 是**每小时**的平均客流，而 `slots[].avg_people_per_day` 是**每天**该时段的合计平均——两者口径不同，因此**故意用了不同的字段名**（`docs/API.md:273-274`）。这是实际踩过的坑，文档里要显式提醒。错误：400（日期 / 时段 / `horizon_days` / `peak_ratio` 非法）、404（`canteen_id` 不存在，附 `available` 食堂名）（`:326`）。
-
-### 8.3 流程三：产教技能匹配
-
-**实现文件**：`industry.py`（匹配、覆盖率、解释）、`queries.py`（取数 `industry_skill_grid`）、`prompts/industry_insight_generator.md`（解释 Prompt）。
-
-#### 8.3.1 五个输出
-
-`industry.py:14-20` 定义了与任务口径一一对应的五个输出：① **技能需求** `skill_demands[]`（岗位要求的技能全集，每条含 `importance`、`importance_level`、`job_count`、`required_job_count`、`is_required`、`covered`、`course_level`）；② **已覆盖技能** `covered_skills[]` = 技能需求 ∩ 课程技能；③ **缺失技能** `missing_skills[]` = 技能需求 − 课程技能，另有 `required_missing_skills[]`（硬性要求里未覆盖的）；④ **技能覆盖率** `coverage_rate` = 覆盖数 / 技能需求数，另有 `summary.weighted_coverage_rate`；⑤ **技能重要程度** `importance`（`scale`/`max`/`avg`/`level` + 逐档 `distribution[]`，每个技能上还有 `importance_level`）。
-
-#### 8.3.2 计算定义（全部 Python）
-
-`industry.py:27-38` 写明了定义：
-
-```
-技能需求     = 该专业对口岗位要求的全部技能（按 min_importance 过滤后）
-已覆盖技能   = 技能需求 ∩ 课程覆盖技能        缺失技能 = 技能需求 − 课程覆盖技能
-技能覆盖率   = |已覆盖技能| / |技能需求|       加权覆盖率 = Σ 覆盖重要度 / Σ 需求重要度
-技能重要程度 = 该技能在所有对口岗位上被要求的最大重要度
-```
-
-**为什么重要度取「最大」而不是求和**（`:36-38`）：`importance` 是「岗位 × 技能」的属性，按技能聚合后用最大值代表「这个技能最多被要求到多重要」，因此越重要的技能缺失，对加权覆盖率的拉低越明显。
-
-关键实现位置：`build_major_coverage()`（`:278-332`，`LEVEL_RANK = {"了解":1,"掌握":2,"熟练":3}` 在 `:86`，每技能取跨课程最大等级 `:318-320`）；主计算 `calculate_skill_gap()`（`:555-701`）；覆盖率 `_coverage_block()`（`:398-417`，`coverage_rate = round(len(covered)/required_count, 4)` 在 `:411`）；加权覆盖率（`:402-403,412-414`）；反向指标 `course_covered_ratio`（`:616-626`）；交/差运算 `_split_items()`（`:389-395`）；重要度分档 `IMPORTANCE_LEVELS`（`:89-95`，5=核心 / 4=重要 / 3=较高 / 2=一般 / 1=次要）；逐岗位匹配 `match_job_to_major()`（`:24` 声明）。
-
-#### 8.3.3 AI 在这条链路里的位置
-
-**取数与计算在连接内，解释在连接外**：`industry.py:1076-1077`（取数）→ `:1079-1090`（Python 计算）→ `:1096-1100`（AI 解释）。**AI 只拿到聚合结果**：`build_insight_payload()`（`:740-779`）只复制聚合值与技能行，每一行经 `_insight_item()` 重建为新字典（`:782-797`），模型自造的 `coverage_rate` 字段会被丢弃（`:919-936`）。**指纹校验**：解释前 `:1092-1093` 计算 SHA-256，解释后 `:1102-1105` 比对，不一致抛 `RuntimeError`（详见 6.5 节）。
-
-#### 8.3.4 交叉校验：两个实现互为证据
-
-`/api/industry/gap`（`queries.industry_skill_gap`）与 `/api/industry/match`（`industry.analyze_skill_gap`）是**两份独立实现**，对同一专业的 `summary` 必须逐项一致（`docs/API.md:458-459`）；`tests/test_industry.py` 也用它做交叉核对（另建合成库，并用「直连 sqlite3 重写一遍」的参考实现核对真实库上的覆盖率）。
-
-`docs/API.md:426-432` 给出的「软件工程」示例输出为：17 个对口岗位、13 门课程、`coverage_rate = 0.5882`、`weighted_coverage_rate = 0.6081`、`course_covered_ratio = 0.871`。
-
-> **数据来源说明**：以上数字来自 `docs/API.md` 的响应样例，属**原文档陈述**。本文未对 `data/campus.db` 实跑该接口复核（保持数据文件不变）。若要写成「真实输出」，应在隔离副本中实跑并粘贴原始响应。`README.md:427` 另记录一次实测：清空 `AI_API_KEY` 后 `/api/industry/match?major=软件工程` 返回 `coverage_rate=0.5882`，与配好 Key 时一致。
-
-#### 8.3.5 排序与截断
-
-三张技能清单的排序规则：**重要度降序 → 缺口优先 → 岗位数降序 → 名称升序**；`top` 只截断清单本身，`summary` 里的计数**始终是全量**（`docs/API.md:461-463`）。`min_importance` 是**技能级**门槛：留下来的技能，其 `job_count` / `is_required` 仍按全部岗位汇总，不会因为某个岗位重要度低就丢掉「硬性要求」这一事实（`:463-464`）。
-
-错误：400（缺 `major`，或 `min_importance` / `top` 越界；缺 `major` 时附可选专业清单）、404（专业不存在，附 `available` 清单）（`docs/API.md:470`）。
+| 输入 | 校验 | 计算 | 输出 |
+|---|---|---|---|
+| `major`（必填，等价参数名 `major_name` / `profession` / `department` / `skill`）、`industry`、`min_importance`（1..5，默认 1）、`top`（1..100，默认 20/10）；`/industry/match` 另有 `question` ≤200、`explain` | 缺 `major`、`min_importance` / `top` 越界 → 400（缺 `major` 附可选专业清单）；专业不存在 → 404 + `available`。`min_importance` 是**技能级**门槛：留下的技能，其 `job_count` / `is_required` 仍按全部岗位汇总 | 全部 Python：技能需求 = 对口岗位要求的技能（按 `min_importance` 过滤）；已覆盖 = 需求 ∩ 课程技能；缺失 = 需求 − 课程技能（`required_missing_skills` 是硬性要求中未覆盖的）；覆盖率 = 已覆盖 / 技能需求；加权覆盖率 = Σ 覆盖重要度 / Σ 需求重要度；技能重要度 = 在所有对口岗位被要求的**最大**重要度，`LEVEL_RANK` 了解 1 / 掌握 2 / 熟练 3、跨课程取最大等级；反向指标 `course_covered_ratio` = 课程技能里被岗位要求的比例。排序：重要度降序 → 缺口优先 → 岗位数降序 → 名称升序；`top` 只截断清单，`summary` 计数始终全量。`/industry/gap` 与 `/industry/match` 两份独立实现对同一 `summary` 必须逐项一致 | 五个输出：`skill_demands[]`（含 `importance`、`importance_level`、`job_count`、`required_job_count`、`is_required`、`covered`、`course_level`）、`covered_skills[]`、`missing_skills[]`（另有 `required_missing_skills[]`）、`coverage_rate` + `summary.weighted_coverage_rate`、`importance{scale, max, avg, level, distribution[]}`；重要度分档 5=核心 / 4=重要 / 3=较高 / 2=一般 / 1=次要。AI 只解释聚合结果，只加 `explanation`；指纹见 6.5。软件工程样例（**原文档陈述**，未实跑）：17 个对口岗位、13 门课程、`coverage_rate = 0.5882`、`weighted_coverage_rate = 0.6081`、`course_covered_ratio = 0.871`；`README.md:427` 另记清空 `AI_API_KEY` 后 `coverage_rate=0.5882`，与配好 Key 时一致 |
 
 **本章证据**：`docs/API.md`、`docs/DATABASE.md:139-218`、`classroom.py`、`queries.py:57-212`、`forecast.py`、`industry.py`、`validate.py`、`frontend/index.html:1008,1857-1877`、`tests/test_api.py`、`tests/test_industry.py`。
 
@@ -934,7 +759,7 @@ Day16 修复留下的三条规则（`Day16-稳定性检查.md:36,39,51`）：①
 
 ### 10.6 已知不一致
 
-`prompts/PROMPTS-README.md:31` 曾写「确认 **597** 个用例仍然全绿」，2026-12-14 已改为「以实际输出为准（当前 609 个）」；该问题最初由 AI 在 Day18 会话中主动报出、人工核实确认（`Day18-README与陌生环境复现.md:69,75,186`）。另需说明：**架构红线的防退化断言**（如「模块不得 import sqlite3」）在 13.3.1 节统一列出，本节不重复。
+`prompts/PROMPTS-README.md:31` 曾写「确认 **597** 个用例仍然全绿」，2026-12-14 已改为「以实际输出为准（当前 609 个）」；该问题最初由 AI 在 Day18 会话中主动报出、人工核实确认（`Day18-README与陌生环境复现.md:69,75,186`）。另需说明：**架构红线的防退化断言**（如「模块不得 import sqlite3」）在 6.8.1 节统一列出，本节不重复。
 
 **本章证据**：本次实测的 `pytest -q` 与 `--collect-only` 输出、`tests/` 全部 7 个测试文件、`tests/conftest.py`、`tests/golden_questions.json`、`pytest.ini`、`README.md:297-316`、`docs/API.md:472-484`。
 
@@ -987,7 +812,7 @@ Day16 修复留下的三条规则（`Day16-稳定性检查.md:36,39,51`）：①
 
 - **Day11 · 食堂模块修复 3 个真 Bug**（`Day11-食堂分析预测.md` 第 3 节「核心亮点：修复 3 个真实 Bug」）：三个核心功能里记录最完整的一轮，可直接作为「AI 发现并修复真实缺陷」的样本。
 - **Day15 · 修复前端 `API_BASE` 重复拼接 `/api`**（`Day15-修复P0与前端隐患.md` 会话 1，2026-10-03，35 秒）：前端基址已含 `/api`，请求又拼一次导致后端 404；对应提交 `4b26b8c`。
-- **Day15 · 修复「招牌问句 400」**（`Day15-…md` 会话 2，用时 1 分 49 秒，记录标注「★ 唯一录屏会话」）：双学期数据引入后的回归问题，服务端修复见 8.1.4 节（`dd56c8f`）。
+- **Day15 · 修复「招牌问句 400」**（`Day15-…md` 会话 2，用时 1 分 49 秒，记录标注「★ 唯一录屏会话」）：双学期数据引入后的回归问题，服务端修复见 8.1 节（`dd56c8f`）。
 - **Day16 · 修复「后端在线但 AI 助手永远回离线示例」**（`Day16-稳定性检查.md:20,36,51`，14 分 59 秒）：后端跑起来、页面显示「已连接」，但问找教室永远返回「离线示例」。根因经实测确认：**后端 `/api/classrooms/search` 需 3.3–5.7 秒**（要走大模型做意图识别 + 结果解释），而前端写死 **2600ms** 就 abort，必然落入降级分支；修复方案是 `AI_TIMEOUT_MS = 15000`（详见 9.6 节）。
 - **Day16 · 修复「4 个快捷按钮不走实时接口」**（`Day16-…md:41-42,53`）：根因是 `useBackend = apiOnline && (!localHit || localHit.key === 'room_search')`——命中知识库主题即 `false`，后端在线也走内置快照（详见 9.3 节）。
 - **Day18 · 发现文档与测试现状不符（597 → 598）**（`Day18-README与陌生环境复现.md:69,75,186`）：AI 在写 README 时主动报出「`PROMPTS-README.md` 写的是 597 个用例，实际已是 598」，人工随后确认。这是「不虚构」规矩被真实执行的样本——**AI 报告了自己没被问到的问题**。
@@ -1034,12 +859,7 @@ python backend\app.py            # 后端 http://127.0.0.1:5000
 
 ### 12.2 复现的四个可验证支点
 
-| # | 支点（为什么可验证） |
-|---|---|
-| 1 | **数据可复现**：`random.seed(42)` + 生成后 8 组自动检查 + SHA-256 一致性比对（见 5.5 节） |
-| 2 | **导入可重复**：临时库 + 单事务 + 原子替换；二次执行结果与首次一致（见 5.4 节） |
-| 3 | **服务可启动**：`python backend\app.py` 或 `python -m backend.app`；自检接口 `/api/meta/semesters` 返回 `{"status":"ok","data":{...}}`（`README.md:239`） |
-| 4 | **测试可跑**：`pytest -q` 全绿且**不联网**；`pytest.ini` + `tests/conftest.py` 已处理受限文件系统（见第 10 章） |
+① **数据可复现**：`random.seed(42)` + 生成后 8 组自动检查 + SHA-256 一致性比对（见 5.5 节）；② **导入可重复**：临时库 + 单事务 + 原子替换，二次执行结果与首次一致（见 5.4 节）；③ **服务可启动**：`python backend\app.py` 或 `python -m backend.app`，自检接口 `/api/meta/semesters` 返回 `{"status":"ok","data":{...}}`（`README.md:239`）；④ **测试可跑**：`pytest -q` 全绿且**不联网**，`pytest.ini` + `tests/conftest.py` 已处理受限文件系统（见第 10 章）。
 
 ### 12.3 「陌生人测试」的真实证据链
 
@@ -1090,9 +910,9 @@ python backend\app.py            # 后端 http://127.0.0.1:5000
 
 ---
 
-## 13. 安全与边界：API Key 保护、意图控制、错误码约定
+## 13. 安全与边界：API Key 保护与残留风险
 
-**目标**：说明「不泄露、不放任、不静默失败」三条线怎么落到代码。
+**目标**：说明「不泄露、不静默失败」两条线怎么落到代码。意图控制与注入/越权防护、参数校验边界详见第 6 章（6.2、6.8、6.9），错误码契约见 4.3 节。
 
 ### 13.1 API Key 保护
 
@@ -1114,53 +934,9 @@ if not api_key:
 
 **必须如实记录的历史事件**：项目历史里确实**曾把一个真实 Key 提交进 `.env.example`**，随后在同一天被修掉——`398e797 chore: initialize project`（2026-09-20）进入，`98efca5 fix: remove leaked api key from env example`（2026-09-20）移除。**残留风险（必须写，不能略）**：移除只改了工作树，**旧 blob 仍留在 Git 历史里**——实测 `git grep` 在 `98efca5^` 的 `.env.example` 上仍能命中 `sk-` 形态字符串。因此对该已泄漏的 Key，正确处置是**在服务端吊销 / 轮换**，而不是仅仅提交一次删除；本文档不打印该值。**额外的自动化防线**：`tests/test_intent.py:988-1003` 有 2 个以「真实 Key 存在」为条件的用例，断言真实 Key 不出现在任何结果/错误里、也不被硬编码进源码。其余配置项默认值见 `ai_parser.py:54-61`。
 
-### 13.2 意图控制：防「AI 越权」的三道闸
+### 13.2 已知安全边界与残留
 
-| 闸 | 位置 → 作用 |
-|---|---|
-| ① Prompt 层约束 | `prompts/intent_parser.md:45-60` → 只能用白名单 intent、无法判断返回 `unknown`、不生成 SQL、不访问数据库、不编造事实 |
-| ② 代码层白名单 | `validate.py:29-37,471-541` → 意图必须在 `INTENTS` 内；每个意图有参数字段白名单；白名单外字段**丢弃并留痕**（`notes`），因此 AI 无法指定 `room_id` |
-| ③ 职责不符即拒绝 | `classroom.py:83-91,619-626` → 意图不是 `room_search` 时返回 400 + `unsupported_intent`，消息说明这属于哪类问题 |
-
-**前端配套**：无关问题明确拒答，不再答非所问。Day16 修复前的行为是「问『帮我推荐股票』会返回一段校园介绍」，修复后改为明确回答「这个问题我不会，我只能回答教室、食堂、产教技能相关的问题」（`Day16-稳定性检查.md:26,45`）。
-
-### 13.3 注入与越权防护
-
-① **数据访问层全参数化**：所有 SQL 的值走 `?` 绑定；`WhereBuilder`（`db.py:65-97`）只拼接**由业务代码写死的列名与操作符**加占位符，值一律进 `params`，从结构上不存在「把用户输入拼进 SQL」的路径（见 6.3）。
-
-② **参数入口 SQL 片段闸门**：`validate.reject_sql()`（`validate.py:235-245`）用 `_SQL_RE`（`:218-223`）拦截注释符 `--` / `/*` / `*/`、分号 `;`、SQL 关键字（`select|insert|update|delete|drop|alter|create|attach|detach|pragma|union|truncate|grant|exec`）以及 `or/and x = y` 形态，命中即 `ValidationError("参数 X 含疑似 SQL 片段，已拒绝")`；作用于 `intent`（`:399`）、文本字段（`:306`）、`semester`（`:359`）与被丢弃的未知字段值（`:511`）。
-
-③ **模型输出复查**：解释文本若含 SQL 片段 → `unsafe_explanation` → 整条退回 Python 兜底（`classroom.py:74-79`；三处复查在 `classroom.py:464-475`、`forecast.py:1002-1013`、`industry.py:892-903`）。
-
-④ **AI 拿不到任何数据访问能力**：只读事实表，没有连接、没有凭据、没有表名、没有数据库路径（`classroom.py:15-18`、`forecast.py:785-881`、`industry.py:740-779`）。
-
-⑤ **结果完整性**：`/api/industry/match` 用 `results_fingerprint`（SHA-256）保证解释阶段不改动计算结果（见 6.5；注意该机制**仅此一条链路有**）。
-
-#### 13.3.1 防退化测试：把架构红线变成可执行断言
-
-**红线不靠 Code Review 记忆维持，违反即测试失败**：解析器不得 import `sqlite3` / `backend.db`、源码不得出现 SQL（`test_intent.py:1096-1126`）；`validate.py` 不得 import `sqlite3` / `backend.db` / `requests`（`:1129-1141`）；`classroom.py` 不 import `sqlite3` 且唯一查询入口是 `list_available_classrooms`（`test_classroom.py:745-765`）；`industry.py` 同类断言（`test_industry.py:1202`）；`forecast.py` 同类断言含「无 ML」（`test_forecast.py:749,863`）；导入器只依赖标准库、与网络库集合不相交（`test_import_data.py:607-611`）；产教链路对抗性测试让 explainer 试图篡改结果、断言指纹校验抛错（`test_industry.py:1053,1093`）；真实 Key 不出现于任何结果/错误、不被硬编码（`test_intent.py:988-1003`）。
-
-### 13.4 参数校验边界
-
-**意图参数白名单与范围**（`validate.py:90-104`，以 `room_search` 为例）：`weekday` 1..7、`period_start`/`period_end` 1..12、`capacity` 1..1000、`has_projector`/`has_computer` 布尔、`room_type` 枚举、`building` ≤50、`limit` 1..100。
-
-**路由层另有接口级上限**（与意图层不完全相同——**两层各管一段，不要混为一谈**）：`capacity` 1..100000（`routes.py:61`）、`limit` 1..100 默认 10（`:72`）、`question` ≤200 字符（常量在 `classroom.py:60`、`forecast.py:95`、`industry.py:112`；执行处 `routes.py:99-105`、`classroom.py:131`、`forecast.py:181`、`industry.py:189`）、`horizon_days` 1..30 默认 3（`routes.py:174-180`）、`peak_ratio` 0.1..1.0 默认 0.8（`:181-187`）、`min_importance` 1..5 默认 1（`:121`）、`top` 1..100 默认 20/10（`:122,323`）。
-
-**跨字段规则**（`validate.py:448-468`）：`period_end >= period_start`、`date_to >= date_from`、`canteen_forecast` 不允许同时给 `target_date` 与 `date_to`。
-
-**学期形状**：`_SEMESTER_RE = ^\d{4}-\d{4}-[12]$`，先剥掉「学期 / 学年 / semester / term」后缀再匹配（`validate.py:213-215,327-359`）。**注意这里只校验形状，不校验库里是否存在**——存在性由业务层负责（设计理由见 `validate.py:330-331`），这样「形状不对」在解析层就 400，而不会拿一个格式合法的假学期去查库报 404。
-
-**其它对外约定**：空串参数（`?a=`）按「未传」处理（`README.md:264`）；**无数据返回 200 + 空数组**（「查得到，只是没有」），只有参数非法才 4xx（`docs/API.md:44-48`），避免把「没有结果」和「请求错了」混为一谈；专业名支持等价参数名 `major` / `major_name` / `profession` / `department` / `skill`（`routes.py:126-136`）。
-
-### 13.5 错误码约定（对外契约）
-
-`400 invalid_parameter`（参数缺失或非法，附 `field`；缺失必填时附 `available`）、`400 unsupported_intent`（问的类型不在本接口职责内，附 `field=intent`）、`404 not_found`（查询目标不存在，附 `available`）、`405 method_not_allowed`（消息列出可用方法）、`503 database_unavailable`（库缺失/打不开）、`503 ai_unavailable`（意图解析不可用，消息带原因）、`500 database_error`（SQLite 查询失败）、`500 internal_error`（未预期异常）。完整映射与处理位置见 4.3 节表格（`app.py:98-155`）。
-
-这套约定让前端能区分「用户写错了」「查不到」「服务坏了」三种情况，而不是笼统弹一句「请求失败」。
-
-### 13.6 已知安全边界与残留
-
-如实列出，避免被误认为「遗漏」：① **CORS 按请求回显 `Origin`**，任何域名都能拿到响应——这是**为 `file://` 演示做的取舍**（`app.py:45-47` 注释说明「不写死 `*`」比 `*` 好，但仍不等于生产级白名单）；② **无认证、无鉴权、无速率限制**，属项目非目标（`docs/PRD.md:137-162`），不具备生产部署条件；③ **已泄漏的 Key 仍在 Git 历史里**（见 13.1），需要轮换 Key 而非仅删除文件；④ **`prompts/` 的历史遗留描述与实测不符**（见 7.4），需把「转义残留」修正为「空行问题」。 
+如实列出，避免被误认为「遗漏」：① **CORS 按请求回显 `Origin`**，任何域名都能拿到响应——这是**为 `file://` 演示做的取舍**（`app.py:45-47` 注释说明「不写死 `*`」比 `*` 好，但仍不等于生产级白名单）；② **无认证、无鉴权、无速率限制**，属项目非目标（`docs/PRD.md:137-162`），不具备生产部署条件；③ **已泄漏的 Key 仍在 Git 历史里**（见 13.1），需要轮换 Key 而非仅删除文件；④ **`prompts/` 的历史遗留描述与实测不符**（见 7.4），需把「转义残留」修正为「空行问题」。
 
 **本章证据**：`AGENTS.md:141-146`、`backend/ai_parser.py:54-144`、`backend/db.py`、`backend/validate.py`、`backend/routes.py`、`backend/classroom.py`、`backend/errors.py`、`backend/app.py`、`.gitignore`、`.env.example`、`docs/API.md`、`README.md:291,416-429`、`docs/ai-collaboration/Day16-稳定性检查.md`、`tests/test_intent.py`、`tests/test_classroom.py`、`tests/test_forecast.py`、`tests/test_industry.py`、`tests/test_import_data.py`。
 
@@ -1194,21 +970,15 @@ if not api_key:
 
 **第一梯队：修正文档一致性（低成本，无约束风险）**
 
-1. **修正 `prompts/PROMPTS-README.md` 的两处过期描述**：把「597 个用例」改为可自动核验的来源或去掉硬编码数字（`:31`）；把「转义残留」改写为实测状态（空行问题，且只在 `intent_parser.md`）——同时保留「新增防退化断言」的建议，它的价值从「修问题」变成「**防未来退化**」，仍然值得加。
-2. **清理 `intent_parser.md` 的多余空行**，保留 `unescape_prompt()` 作向后兼容（`prompts/PROMPTS-README.md:63-71` 已提出该方案）。
-3. **补齐协作记录质量**：把自评表中标为「摘要」的 Agent 回复补成原文引用（Day06 / 07 / 08 / 09 / 13 / 14）。Day01–05 已按本地 AI 会话存档补写完成（2026-10-08，提交 `05e9f91`），不再列入待办。
-4. **清理 `ai_parser.py` 的冗余导入**（不足 #12）；**README 增加国内镜像源提示与 clone 失败备选方案**（`Day18:185` 已列该风险）。
+1. **修正 `prompts/PROMPTS-README.md` 的两处过期描述**：把「597 个用例」改为可自动核验的来源或去掉硬编码数字（`:31`）；把「转义残留」改写为实测状态（空行问题，且只在 `intent_parser.md`）——同时保留「新增防退化断言」的建议，它的价值从「修问题」变成「**防未来退化**」，仍然值得加。 2. **清理 `intent_parser.md` 的多余空行**，保留 `unescape_prompt()` 作向后兼容（`prompts/PROMPTS-README.md:63-71` 已提出该方案）。 3. **补齐协作记录质量**：把自评表中标为「摘要」的 Agent 回复补成原文引用（Day06 / 07 / 08 / 09 / 13 / 14）。Day01–05 已按本地 AI 会话存档补写完成（2026-10-08，提交 `05e9f91`），不再列入待办。 4. **清理 `ai_parser.py` 的冗余导入**（不足 #12）；**README 增加国内镜像源提示与 clone 失败备选方案**（`Day18:185` 已列该风险）。
 
 **第二梯队：提升数据与匹配的可靠性（中等成本，需注意既有约束）**
 
-5. **专业名规范化**：为 `major` 增加别名 / 归一化层，或在导入阶段做一致性检查。注意 `docs/DATABASE.md:367` 已指出新增专业表会破坏「固定 9 张表」约束，属**下一阶段决策**，不能顺手改。
-6. **接入真实数据的灰度方案**：`meal_records.source` 已预留 `real` 取值（`docs/DATABASE.md:293-294`），可在**不动表结构**的前提下先导入一个食堂的真实数据做对照。
+5. **专业名规范化**：为 `major` 增加别名 / 归一化层，或在导入阶段做一致性检查。注意 `docs/DATABASE.md:367` 已指出新增专业表会破坏「固定 9 张表」约束，属**下一阶段决策**，不能顺手改。 6. **接入真实数据的灰度方案**：`meal_records.source` 已预留 `real` 取值（`docs/DATABASE.md:293-294`），可在**不动表结构**的前提下先导入一个食堂的真实数据做对照。
 
 **第三梯队：结构性调整（较高成本，需先明确约束边界）**
 
-7. **前端拆分**：把单文件大屏拆成模块。这会触碰 `AGENTS.md:61-63`「不使用 Vue / React」，可行路径是**保持原生 JS，只做文件级拆分**。
-8. **统一三处 AI 调用实现**（不足 #12）：抽出共用函数；但 `AGENTS.md:75` 明确「不进行大规模重构」，应作为独立小任务谨慎推进。
-9. **预测方法扩展位**：若未来引入更多因素（节假日、天气），**必须保持「Python 算、AI 只解释」的红线**（`AGENTS.md:83-131`）——扩展的是 Python 侧的修正项，不是把计算交给模型。
+7. **前端拆分**：把单文件大屏拆成模块。这会触碰 `AGENTS.md:61-63`「不使用 Vue / React」，可行路径是**保持原生 JS，只做文件级拆分**。 8. **统一三处 AI 调用实现**（不足 #12）：抽出共用函数；但 `AGENTS.md:75` 明确「不进行大规模重构」，应作为独立小任务谨慎推进。 9. **预测方法扩展位**：若未来引入更多因素（节假日、天气），**必须保持「Python 算、AI 只解释」的红线**（`AGENTS.md:83-131`）——扩展的是 Python 侧的修正项，不是把计算交给模型。
 
 **第四梯队：生产化（明确超出当前范围）**
 
@@ -1222,21 +992,9 @@ if not api_key:
 
 ---
 
-## 附录 A · 术语与缩略语（合并精简）
-
-- **Intent（意图）**：用户问题被归类到的业务类型，白名单共 7 个（`room_search` / `canteen_analysis` / `canteen_forecast` / `industry_skill_match` / `industry_skill_gap` / `dashboard_query` / `unknown`）。
-- **意图白名单**：`validate.py:29-37` 的 `INTENTS` 常量，以及每个意图对应的参数字段白名单（`:90-151`）。
-- **客流单元**：食堂分析的聚合单位——把「同一日期 + 同一小时」的多条记录（多食堂）合计成一条（`forecast.py:27-31`）。
-- **覆盖技能 / 缺口技能**：技能需求 ∩ 课程技能 / 技能需求 − 课程技能（`industry.py:389-395`）。
-- **覆盖率 / 加权覆盖率**：覆盖数 ÷ 技能需求数 / Σ 覆盖技能重要度 ÷ Σ 技能需求重要度（`industry.py:398-417`）；**反向指标 `course_covered_ratio`** 是课程技能里被岗位要求的比例（`:616-626`）。
-- **指纹（fingerprint）**：`results_fingerprint`——对结果关键字段做排序 JSON 的 SHA-256，用于校验 AI 解释未改动计算结果（**仅产教链路有**，`industry.py:121-132,708-717`）。
-- **兜底解释（local）**：AI 不可用或输出不合法时由 Python 生成的解释文案，响应里 `explanation.source = "local"`。
-- **离线快照**：前端内置的兜底数据，后端不可达时使用并显示「离线示例」徽标（`index.html:2054,2346`）。
-- **DoD**：Definition of Done——可运行、有测试、不泄露密钥、不破坏旧功能、有 Git 提交、有 AI 协作记录（`AGENTS.md:229-248`）。
-
 ## 附录 B · 文件清单与职责
 
-**根目录**：`AGENTS.md`（项目约束：技术栈、AI 红线、数据规则、DoD）、`README.md`（陌生人 10 分钟复现指南，19 节）、`requirements.txt`（19 个包）、`pytest.ini`（`testpaths = tests`、`--basetemp=.pytest_tmp`）、`.env.example`（5 个变量）、`.gitignore`（忽略 `.env` / `.venv` / 缓存）。
+**根目录**：`AGENTS.md`（项目约束：技术栈、AI 红线、数据规则、DoD——Definition of Done：可运行、有测试、不泄露密钥、不破坏旧功能、有 Git 提交、有 AI 协作记录）、`README.md`（陌生人 10 分钟复现指南，19 节）、`requirements.txt`（19 个包）、`pytest.ini`（`testpaths = tests`、`--basetemp=.pytest_tmp`）、`.env.example`（5 个变量）、`.gitignore`（忽略 `.env` / `.venv` / 缓存）。
 
 **`backend/`（12 个模块）**：`app.py`（应用工厂、统一错误处理、CORS、命令行入口）、`routes.py`（解析参数 → 调业务 → 返回 JSON，无 SQL）、`queries.py`（业务查询与计算，不 import flask）、`db.py`（连接管理 + `WhereBuilder`）、`validators.py`（路由层参数校验）、`validate.py`（意图白名单、字段校验、`reject_sql`、参数契约渲染）、`errors.py`（400/404/503 三个业务异常）、`ai_parser.py`（读 Prompt、调模型、解析 JSON、错误码）、`time_resolver.py`（相对日期解析，纯函数无 I/O）、`classroom.py`（找教室编排）、`forecast.py`（食堂统计与预测）、`industry.py`（产教融合匹配）、`__init__.py`。
 
@@ -1279,10 +1037,6 @@ if not api_key:
 | 7 | 测试计数 → `pytest -q` → 609 passed（无 `.env` 时 607 passed + 2 skipped） |
 
 > **说明**：第 7 项已实测（`609 passed`，2026-12-15 实测 7.87s / 7.88s / 8.05s；文档初稿时为 `598 passed`），其余 1–6 项为待补。上表不填任何未执行的数字，避免「看起来跑过」。
-
-## 附录 D · 可复现性核验清单
-
-见 12.6 节的 10 项勾选表（Python 版本 → venv → 19 个依赖 → `.env` 5 变量 → 9 个 CSV → 9 张表 10651 行 → 后端 200 → 前端 5 按钮 → `pytest -q`）。
 
 ## 附录 E · 变更记录与证据强度说明
 
