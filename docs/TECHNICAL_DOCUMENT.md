@@ -18,6 +18,10 @@ CampusAI 用一句中文就能查校园数据：用户问「周三下午帮我�
 >
 > 本次实跑过的唯一验证命令：`.\.venv\Scripts\python.exe -m pytest -q` → `609 passed`（2026-12-15 实测：`8.05s`）。
 
+![CampusAI 主界面：三图聚合大盘 + AI 助手抽屉](ai-collaboration/images/_doc/day17-online-util-jobs.jpg)
+
+*_CampusAI 主界面：三图聚合大盘 + AI 助手抽屉_*
+
 ---
 
 ## 文档定位与阅读对象
@@ -427,6 +431,10 @@ INTENTS = ("room_search", "canteen_analysis", "canteen_forecast",
 
 **第三道闸：职责不符即拒绝。** `classroom.py:83-91,619-626` → 意图不是 `room_search` 时返回 400 + `unsupported_intent`，消息说明这属于哪类问题。**前端配套**：无关问题明确拒答——Day16 修复前问「帮我推荐股票」会返回一段校园介绍，修复后明确回答「这个问题我不会，我只能回答教室、食堂、产教技能相关的问题」（`Day16-稳定性检查.md:26,45`）。
 
+![AI 首次输出里的错误（修复前）](ai-collaboration/images/_doc/day9-bug-found.jpg)
+
+*_AI 首次输出里的错误（修复前）_*
+
 ### 6.3 证明「AI 不生成 SQL」
 
 **证据一：发给模型的内容里没有 SQL。** 三个 `build_insight_payload()`（`classroom.py:436-461`、`forecast.py:785-881`、`industry.py:740-779`）只组装**已算好的数值与中文条件描述**，不含表名、SQL、数据库路径；`classroom.py:439-440` 的注释写明这是「只读事实表」。
@@ -502,6 +510,10 @@ explanation = explain_result(result, hints, ...)   # ← 解释阶段：模型�
 #### 6.8.1 防退化测试：把架构红线变成可执行断言
 
 **红线不靠 Code Review 记忆维持，违反即测试失败**：解析器不得 import `sqlite3` / `backend.db`、源码不得出现 SQL（`test_intent.py:1096-1126`）；`validate.py` 不得 import `sqlite3` / `backend.db` / `requests`（`:1129-1141`）；`classroom.py` 不 import `sqlite3` 且唯一查询入口是 `list_available_classrooms`（`test_classroom.py:745-765`）；`industry.py` 同类断言（`test_industry.py:1202`）；`forecast.py` 同类断言含「无 ML」（`test_forecast.py:749,863`）；导入器只依赖标准库、与网络库集合不相交（`test_import_data.py:607-611`）；产教链路对抗性测试让 explainer 试图篡改结果、断言指纹校验抛错（`test_industry.py:1053,1093`）；真实 Key 不出现于任何结果/错误、不被硬编码（`test_intent.py:988-1003`）。
+
+![引导修复后的验证结果](ai-collaboration/images/_doc/day9-fix-verified.jpg)
+
+*_引导修复后的验证结果_*
 
 ### 6.9 参数校验边界
 
@@ -615,11 +627,19 @@ Prompt 是**代码资产**，不是笔记（`prompts/PROMPTS-README.md:28-32`、
 |---|---|---|---|
 | `question`（≤200 字符，自然语言）；可抽参数：`capacity`、`has_projector`、`has_computer`、`room_type`、`building`、`weekday`、`period_start/period_end`、`semester`、`limit` | Prompt 7 意图白名单 → `validate_intent()` 参数字段白名单（白名单外字段丢弃并在 `notes` 留痕，故 AI 不能指定 `room_id`）；`validate_room_params()`：丢弃日期字段（`date`、`date_text`、`date_range_text`，空闲按星期+节次不按日期）、至少要一个可用条件、只给 `weekday` 不给节次直接 `ValidationError`、节次只给一端按同一节；`status` 固定 `available`，`limit` 缺省 `DEFAULT_RESULT_LIMIT = 10` | 三步：候选集 → 冲突集（区间相交）→ Python 差集（见 5.3）；排序先「刚好够用」：`_capacity_gap` 升序 → `capacity` 升序 → `floor` 升序；`limit` 只截断 `rooms`，`total` 仍为完整命中数；0 命中再查 SQLite 出 `hint[]`：6 类放宽（去设备、去人数、去教室类型、去楼栋、节次前移/后移 1 节），每次 `limit=1` 计数，最多 `MAX_RELAXATION_PROBES = 4` 个，全部无果给通用提示 | `intent`、`params`（校验后的意图参数）、`query`、`total`、`summary`（候选/已占用/空闲/容量窗口）、`rooms[]`、`hint[]`、`notes[]`、`explanation{text, summary, highlights, suggestions, source, error}`；错误：400 `unsupported_intent` / `invalid_parameter`，503 `ai_unavailable` |
 
+![自然语言提问 → 候选空闲教室 + AI 解释](ai-collaboration/images/_doc/day16-room-search-live.jpg)
+
+*_自然语言提问 → 候选空闲教室 + AI 解释_*
+
 ### 8.3 流程二：食堂预测
 
 | 输入 | 校验 | 计算 | 输出 |
 |---|---|---|---|
 | `date_from/date_to`、`canteen_id`、`time_slot`、`top_slots`（0..4）、`explain`；`question` ≤200；高峰 `peak_ratio`（0.1..1.0，默认 0.8）；预测 `target_date`、`horizon_days`（1..30，默认 3），时段默认 `LUNCH_SLOT = "lunch"` | 日期、时段、`horizon_days`、`peak_ratio` 非法 → 400；`canteen_id` 不存在 → 404（附 `available` 食堂名） | 三张报表共用数据底座：先聚**客流单元**——同一日期 + 同一小时的多条记录（多食堂）合计成一条再统计，故 `avg_people` 随筛选变化（单食堂 = 该食堂小时均，不限 = 全校小时均总；不写明则「平均 583.9 人」这类数字会被误读）。**趋势**：前后半段日均比较，变化率在 ±`FLAT_TOLERANCE`（0.05）内为 `flat`。**高峰**：从峰值小时向两侧吸收相邻且 `avg_people >= 峰值 × peak_ratio` 的小时，纯比较不做回归，窗口右端点 +1 小时。**预测**：`hybrid` = 0.5 × naive（上周同日合计）+ 0.5 × recent（前第 2~4 周同星期几有记录的日子均值），缺一项用另一项；逐小时按 additive 小时形状用最大余数法拆、求和恒等于合计。`additive` = max(0, B + ΔW + ΔH)，取整用 `floor(x + 0.5)`。回测 5 天留出 MAPE：additive 5.12% / 朴素法 4.41% / hybrid 3.31%；recent 从第 2 周起算：若重复计入第 1 周，同一点在 0.5×naive + 0.5×recent 里的权重会变成 0.75；1~4 周时 hybrid 3.18% 属重复计权，不作默认 | 趋势 `direction`（`up`/`down`/`flat`）+ `compared_days`、`first_half_avg`、`second_half_avg`、`change_rate`；高峰 `window.label`（如 `11:00-13:00` 表示 11 点与 12 点两个小时）；预测逐小时 `base` / `weekday_adjustment` / `hour_adjustment`、回显实际 `method`，另有逐日 `naive_people` / `recent_people` / `hybrid_source`、`fallback_dates[]`，逐小时 `additive_people` / `hour_share`；无历史数据 → `predictions: []` + `notes`。口径陷阱：`hours[].avg_people` 是每小时均值，`slots[].avg_people_per_day` 是每天该时段合计均值，字段名故意不同 |
+
+![食堂统计与未来午餐预测](ai-collaboration/images/_doc/day16-canteen-live.jpg)
+
+*_食堂统计与未来午餐预测_*
 
 ### 8.4 流程三：产教技能匹配
 
@@ -699,6 +719,10 @@ Day16 修复留下的三条规则（`Day16-稳定性检查.md:36,39,51`）：①
 **实测命令与输出**（项目根目录，项目虚拟环境）：`.\.venv\Scripts\python.exe -m pytest -q` → `609 passed`。
 
 2026-12-15 实测三次，均为 `609 passed`（7.87s / 7.88s / 8.05s），采集计数 `pytest -q --collect-only` → `609 tests collected`。文档编写时（2026-10-07）为 `598 passed`（8.55s / 7.64s / 7.65s）；2026-12-14 新增混合预测模型与 11 条用例后变为 609。
+
+![pytest 全部通过](ai-collaboration/images/_doc/day15-pytest-passed.jpg)
+
+*_pytest 全部通过_*
 
 ### 10.2 607 与 609 的差异必须写清楚
 
@@ -874,6 +898,10 @@ python backend\app.py            # 后端 http://127.0.0.1:5000
 | 前端 5 个按钮 | 4 个走实时接口（200），1 个（找空教室）因未配 Key 走离线降级 + 「离线示例」标注 |
 | 接口直测 | `/api/meta/semesters` 200 双学期；`/api/classrooms/available` 200 返回 15 间空教室；`/api/canteens/stats` 200；`/api/industry/gap?major=计算机科学与技术` 200（覆盖 11 项 / 缺口 14 项 / 覆盖率 44.0%） |
 
+![国内镜像源一次装完依赖](ai-collaboration/images/_doc/day18-pip-mirror-success.jpg)
+
+*_国内镜像源一次装完依赖_*
+
 **诚实标注的两个意外**（`Day18-…md:65,102-111,185`）：① **`git clone` 连续两次 `Connection was reset`**——国内访问 GitHub 不稳定，改用「本地复制模拟陌生环境」，是网络问题不是项目问题；② **Harness 沙箱内 `pip install` 未跑通**——`py -3.12 -m venv` 的 `ensurepip` 引导因临时目录被拒绝删除而失败（沙箱限制），替代证明是「现有 `.venv` 中 19 个包全部已安装且版本一致」，并由上述陌生人测试在真机补齐。这两条正是「不虚构」规矩的直接体现：**没跑通就明确写没跑通**，并给出替代证据。
 
 ### 12.4 环境前提与无 Key 演示
@@ -937,6 +965,10 @@ if not api_key:
 ### 13.2 已知安全边界与残留
 
 如实列出，避免被误认为「遗漏」：① **CORS 按请求回显 `Origin`**，任何域名都能拿到响应——这是**为 `file://` 演示做的取舍**（`app.py:45-47` 注释说明「不写死 `*`」比 `*` 好，但仍不等于生产级白名单）；② **无认证、无鉴权、无速率限制**，属项目非目标（`docs/PRD.md:137-162`），不具备生产部署条件；③ **已泄漏的 Key 仍在 Git 历史里**（见 13.1），需要轮换 Key 而非仅删除文件；④ **`prompts/` 的历史遗留描述与实测不符**（见 7.4），需把「转义残留」修正为「空行问题」。
+
+![越界问题被明确拒答](ai-collaboration/images/_doc/day16-out-of-scope.jpg)
+
+*_越界问题被明确拒答_*
 
 **本章证据**：`AGENTS.md:141-146`、`backend/ai_parser.py:54-144`、`backend/db.py`、`backend/validate.py`、`backend/routes.py`、`backend/classroom.py`、`backend/errors.py`、`backend/app.py`、`.gitignore`、`.env.example`、`docs/API.md`、`README.md:291,416-429`、`docs/ai-collaboration/Day16-稳定性检查.md`、`tests/test_intent.py`、`tests/test_classroom.py`、`tests/test_forecast.py`、`tests/test_industry.py`、`tests/test_import_data.py`。
 
