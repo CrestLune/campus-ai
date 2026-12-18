@@ -891,7 +891,7 @@ def test_route_search_wrong_method_is_405(client):
     assert payload["error"]["code"] == "method_not_allowed"
 
 
-def test_route_search_unsupported_intent_is_400(client, monkeypatch):
+def test_gate3_route_search_unsupported_intent_is_400(client, monkeypatch):
     patch_parser(monkeypatch, FakeParser(parsed_result("canteen_analysis", {"canteen_id": 1})))
     response = client.post("/api/classrooms/search", json={"question": "二食堂中午为什么这么挤"})
     assert response.status_code == 400

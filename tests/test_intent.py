@@ -426,7 +426,7 @@ def test_golden_static_fields_survive_the_full_pipeline(case):
 # 3. 意图白名单（要求 6）
 # ---------------------------------------------------------------------------
 
-def test_intent_whitelist_accepts_only_known_intents():
+def test_gate2_intent_whitelist_accepts_only_known_intents():
     for intent in INTENTS:
         payload = {"intent": intent}
         if intent == "industry_skill_match":
@@ -1038,7 +1038,7 @@ def test_system_prompt_is_loaded_from_prompt_file():
     assert "不生成SQL" in system_message or "不生成 SQL" in system_message
 
 
-def test_prompt_file_lists_the_same_intents_as_the_whitelist():
+def test_gate1_prompt_file_lists_the_same_intents_as_the_whitelist():
     with open(PROMPT_PATH, "r", encoding="utf-8") as handle:
         raw = handle.read()
     prompt_file = ai_parser.unescape_prompt(raw)

@@ -232,6 +232,10 @@ def classrooms_search():
     链路：Intent Parser（只识别意图+抽参数）→ 参数校验 → classroom 业务函数 →
     SQLite（queries.list_available_classrooms）→ AI 只解释查询结果。
     本路由不含 SQL，也不让 AI 接触数据库（详见 backend/classroom.py 的模块说明）。
+
+    响应的 ``data`` 里额外带 ``gates``（三闸运行时判定）：
+    ``intent_whitelist`` / ``param_dropped`` / ``no_sql``，由 backend/classroom.py
+    在本次请求内算出——``no_sql`` 取的是 SQLite trace 记录到的真实语句与改动行数。
     """
     body = _json_body()
     data = classroom.search_classrooms(

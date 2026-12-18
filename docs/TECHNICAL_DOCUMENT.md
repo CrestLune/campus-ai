@@ -789,7 +789,7 @@ Day16 修复留下的三条规则（`Day16-稳定性检查.md:36,39,51`）：①
 
 ---
 
-## 11. Git 迭代与 AI 协作过程：`docs/ai-collaboration/` 里 Day01~21 的记录怎么证明开发过程
+## 11. Git 迭代与 AI 协作过程：`docs/ai-collaboration/` 里 Day01~22 的记录怎么证明开发过程
 
 **目标**：把「过程记录」讲成可核验的证据链，而不是叙事。
 
@@ -811,9 +811,9 @@ Day16 修复留下的三条规则（`Day16-稳定性检查.md:36,39,51`）：①
 
 ### 11.2 覆盖清单与达标情况
 
-`docs/ai-collaboration/` 共有 21 份开发记录（Day01 ～ Day21，**Day01–Day05 已于 2026-10-08 依据本地 AI 会话存档补写**），另有 `CONV-01-对话日志.md` 与 `images/`（截图辅助材料）。按 `docs/ai-collaboration/README.md:63-83` 的自评表（列：逐字 Prompt / 真实 AI 回复 / 具体 Bug / 第二轮 Prompt）：Day01 ✅发起轮原文 / —（回合未完成，如实标注）/ ✅ Key 泄露发现 / —；Day02 ✅ / ✅有关键段原文 / ✅ .env.example Key 泄露 / —；Day03 ✅ / ✅有原文引用 / ✅ DDL 提取/临时库验证 / —；Day04 ✅三轮 / ✅ / ✅技能覆盖缺口 / ✅三轮迭代；Day05 ✅ / ✅有原文引用 / ✅ WinError 32/沙箱 tmp_path / ✅含多轮自查；Day06 ✅ / ⚠️摘要 / ✅ 400 校验实测 / —（单轮）；Day07 ✅两轮 / ⚠️摘要 / ✅ / ✅；Day08 ✅文字版 / ⚠️摘要 / ✅ / —；Day09 ✅三轮 / ⚠️部分 / ✅ / ✅含人工干预；Day10 ✅ / ✅有原文引用 / ✅有代码级根因 / —；Day11 ✅ / ✅ / ✅3 个真 Bug / —；Day12 ✅ / ✅ / ✅ / —；Day13 ✅六轮 / ⚠️部分 / ✅ / ✅含拍板决策；Day14 ✅两轮 / ⚠️部分 / ✅ / ✅；Day15 ✅三会话 / ✅ / ✅ / ✅；Day16 ✅两会话 / ✅ / ✅ / ✅含拍板决策；Day17 —（人工验证日，无 Harness 协作）；Day18 ✅单轮 / ✅有报告原文引用 / ✅（597→598 过期数字发现）/ —；Day19 ✅三轮 / ✅有报告原文引用 / ✅（36 页超限/597 陈旧/转义不符）/ ✅三轮；Day20 —（人工整理日，无 Harness 协作，补写 Day01–05 并校准全仓文档）；Day21 ✅多轮逐字原文 / ✅有原文引用 / ✅加法模型跑输基线、recent 重复计权、验证表口径错 / ✅含两轮（2026-12-14 回测与混合模型改造，2026-12-17 整理落盘）。
+`docs/ai-collaboration/` 共有 22 份开发记录（Day01 ～ Day22，**Day01–Day05 已于 2026-10-08 依据本地 AI 会话存档补写**），另有 `CONV-01-对话日志.md` 与 `images/`（截图辅助材料）。按 `docs/ai-collaboration/README.md:63-83` 的自评表（列：逐字 Prompt / 真实 AI 回复 / 具体 Bug / 第二轮 Prompt）：Day01 ✅发起轮原文 / —（回合未完成，如实标注）/ ✅ Key 泄露发现 / —；Day02 ✅ / ✅有关键段原文 / ✅ .env.example Key 泄露 / —；Day03 ✅ / ✅有原文引用 / ✅ DDL 提取/临时库验证 / —；Day04 ✅三轮 / ✅ / ✅技能覆盖缺口 / ✅三轮迭代；Day05 ✅ / ✅有原文引用 / ✅ WinError 32/沙箱 tmp_path / ✅含多轮自查；Day06 ✅ / ⚠️摘要 / ✅ 400 校验实测 / —（单轮）；Day07 ✅两轮 / ⚠️摘要 / ✅ / ✅；Day08 ✅文字版 / ⚠️摘要 / ✅ / —；Day09 ✅三轮 / ⚠️部分 / ✅ / ✅含人工干预；Day10 ✅ / ✅有原文引用 / ✅有代码级根因 / —；Day11 ✅ / ✅ / ✅3 个真 Bug / —；Day12 ✅ / ✅ / ✅ / —；Day13 ✅六轮 / ⚠️部分 / ✅ / ✅含拍板决策；Day14 ✅两轮 / ⚠️部分 / ✅ / ✅；Day15 ✅三会话 / ✅ / ✅ / ✅；Day16 ✅两会话 / ✅ / ✅ / ✅含拍板决策；Day17 —（人工验证日，无 Harness 协作）；Day18 ✅单轮 / ✅有报告原文引用 / ✅（597→598 过期数字发现）/ —；Day19 ✅三轮 / ✅有报告原文引用 / ✅（36 页超限/597 陈旧/转义不符）/ ✅三轮；Day20 —（人工整理日，无 Harness 协作，补写 Day01–05 并校准全仓文档）；Day21 ✅多轮逐字原文 / ✅有原文引用 / ✅加法模型跑输基线、recent 重复计权、验证表口径错 / ✅含两轮（2026-12-14 回测与混合模型改造，2026-12-17 整理落盘）；Day22 ✅单轮逐字原文 / ✅有关键段原文（含三处待确认项与「未截图」的如实说明）/ ✅ 面板对比度 1.0:1→1.12:1、峰值 pin 越界、扫描线干扰、AI 按钮压字 / —（单轮，2026-12-18 修复与记录分两次提交）。
 
-**结论**：21 份记录中 19 份含**逐字 Prompt 原文**；`Day17` 为纯人工验证日、`Day20` 为纯人工整理日，**均如实标注无 Prompt**——与「不虚构」规矩自洽。Day10 / 11 / 12 三个核心功能各有一轮完整 Prompt；Day04 / 09 / 13 / 14 / 15 / 16 / 18 / 19 / 21 含多轮迭代链，覆盖「停止修改」「拍板决策」「真机验收再修」等真实引导过程。**Day01–Day05 的处理方式**：仓库 Git 历史从 `398e797 chore: initialize project`（2026-09-20）起算；原无对应记录文件，2026-10-08 依据本地 AI 会话存档（`C:\Users\Zqy\.dsh\sessions\--D-Projects--`）还原补写，每份含逐字 Prompt 与真实问题/验证记录；Day01 发起回合未完成、Day02 纯审查日无代码提交，均如实标注，未虚构任何 AI 回复（`docs/ai-collaboration/README.md:89-96`）。
+**结论**：22 份记录中 20 份含**逐字 Prompt 原文**；`Day17` 为纯人工验证日、`Day20` 为纯人工整理日，**均如实标注无 Prompt**——与「不虚构」规矩自洽。Day10 / 11 / 12 三个核心功能各有一轮完整 Prompt；Day04 / 09 / 13 / 14 / 15 / 16 / 18 / 19 / 21 含多轮迭代链，覆盖「停止修改」「拍板决策」「真机验收再修」等真实引导过程。**Day01–Day05 的处理方式**：仓库 Git 历史从 `398e797 chore: initialize project`（2026-09-20）起算；原无对应记录文件，2026-10-08 依据本地 AI 会话存档（`C:\Users\Zqy\.dsh\sessions\--D-Projects--`）还原补写，每份含逐字 Prompt 与真实问题/验证记录；Day01 发起回合未完成、Day02 纯审查日无代码提交，均如实标注，未虚构任何 AI 回复（`docs/ai-collaboration/README.md:89-96`）。
 
 ### 11.3 Git 与记录的对应关系
 
@@ -821,7 +821,7 @@ Day16 修复留下的三条规则（`Day16-稳定性检查.md:36,39,51`）：①
 
 **DayNN 记录与提交逐日对应**（按「新增该文件的提交」统计；Day01–05 记录文件由 2026-10-08 的 `05e9f91` 补写统一新增，括号内为其当日代码/文档提交）：Day01 `05e9f91`（`398e797`/`1d3f44b`/`e29096b`/`98efca5`，09-20，初始化与 Key 泄露修复）→ Day02 `05e9f91`（纯审查，无代码提交）→ Day03 `05e9f91`（`f4e13c7`，09-21）→ Day04 `05e9f91`（`8e6a81b`/`1f6d0b8`/`23c96ff`，09-22，三轮）→ Day05 `05e9f91`（`49877ea`，09-23）→ Day06 `e608004` 09-24 → Day07 `07da5a3` 09-25 → Day08 `c85bfa6` 09-26 → Day09 `529af05` 09-27 → Day10 `88a85cf` 09-28 → Day11 `2b7e178` 09-29 → Day12 `ae82711` 09-30 → Day13 `a445417` 10-01 → Day14 `77c3548` 10-02 → Day15 `85db4dc` 10-03 → Day16 `1440163` 10-04 → Day17 `da6131a` 10-05 → Day18 `4fc6dce` 10-06 → Day19 `a19aa49` 10-07 → Day20 `15bcb04` 10-08。
 
-**21 份记录中，Day01–Day20 逐日连续、每天都有对应提交；Day21 记录的是 2026-12-14（周一）的会话，于 2026-12-17 凌晨整理落盘（`467f4bc`）。** 但有两处**不对齐必须如实写出**：
+**22 份记录中，Day01–Day20 逐日连续、每天都有对应提交；Day21 记录的是 2026-12-14（周一）的会话，于 2026-12-17 凌晨整理落盘（`467f4bc`）；Day22 记录的是 2026-12-18 的单轮视觉修复，改动提交 `06bec1b`（feat: 视觉层次修复）在前、记录文件 `0e26982`（docs: 新增 Day22 记录，含 1920×1080 实拍与像素采样对比）在后。** 但有两处**不对齐必须如实写出**：
 
 1. **Day15 的「记录提交」与「内容提交」不是同一个**：记录文件由 `85db4dc docs: tone down overpraise and fix contradictions in collaboration logs`（10-03）新增，而提交主题与 Day15 标题对应的是前一天（10-02）的 `be35f6a fix: stabilize core demo workflows and fix P0 boundary issues`——**修复动作发生在 10-02，记录落盘在 10-03**。
 2. **Day08 的记录是被改名，而非在该日新写**：`c85bfa6 docs: rename day 8 ai collaboration record to match naming convention`；`--diff-filter=A` 会把重命名计为「新增新路径」，因此不能据此宣称「Day08 记录于 09-26 撰写」。
@@ -1034,7 +1034,7 @@ if not api_key:
 
 **`prompts/`（4 个运行时 Prompt + 1 份说明）**：`intent_parser.md`、`insight_generator.md`、`canteen_insight_generator.md`、`industry_insight_generator.md`、`PROMPTS-README.md`。
 
-**`docs/`**：`PRD.md`（需求与范围）、`API.md`（10 个接口字段级说明）、`DATABASE.md`（9 张表 + **DDL 唯一来源**）、`ai-collaboration/`（Day01～Day20 + CONV-01 + images/）、`TECHNICAL_DOCUMENT.md`（本文件）。
+**`docs/`**：`PRD.md`（需求与范围）、`API.md`（10 个接口字段级说明）、`DATABASE.md`（9 张表 + **DDL 唯一来源**）、`ai-collaboration/`（Day01～Day22 + CONV-01 + images/）、`TECHNICAL_DOCUMENT.md`（本文件）。
 
 **`tests/`（7 个测试文件 + 1 份固化解集）**：`test_api.py`、`test_classroom.py`、`test_forecast.py`、`test_industry.py`、`test_intent.py`、`test_time_resolver.py`、`test_import_data.py`、`conftest.py`、`golden_questions.json`（40 条问句）。
 

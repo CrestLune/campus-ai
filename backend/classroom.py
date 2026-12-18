@@ -48,7 +48,7 @@ from .ai_parser import (
 )
 from .db import connection, default_db_path
 from .errors import NotFoundError, ValidationError
-from .validate import validate_intent
+from .validate import INTENTS, _canonical_field, validate_intent
 
 # backend/classroom.py → backend/ → 项目根目录
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -637,6 +637,82 @@ def _unsupported_intent_message(intent):
     return "本接口只负责找教室（room_search），本次问题识别为{}（{}）".format(label, intent)
 
 
+# ---------------------------------------------------------------------------
+# 3b. 三闸（运行时判定，专供前端「三闸放行」卡）
+# ---------------------------------------------------------------------------
+
+#: 三闸的固定顺序与命名：前端按这个顺序渲染。
+GATE_INTENT = "intent_whitelist"
+GATE_PARAM = "param_dropped"
+GATE_SQL = "no_sql"
+
+#: ``validate.validate_intent`` 丢弃/忽略参数时写进 warnings 的留痕后缀（只读复用，不改其逻辑）。
+_TRACE_DROPPED = "已丢弃该条件"
+_TRACE_IGNORED = "无法参与查询，已忽略"
+
+
+def _gate_intent_whitelist(parsed):
+    """闸一：模型给的 intent 必须命中白名单，且就是本次要处理的找教室。
+
+    判定只用本次解析结果与 :data:`validate.INTENTS` 现算，不写死结论。
+    """
+    intent = parsed.get("intent")
+    in_whitelist = isinstance(intent, str) and intent in INTENTS
+    return {
+        "gate": GATE_INTENT,
+        "title": "意图白名单",
+        "passed": bool(in_whitelist and intent == ROOM_INTENT),
+        "detail": "intent={} · 命中白名单 {} 项 · 目标意图 {}".format(
+            intent, len(INTENTS), ROOM_INTENT
+        ),
+        "evidence": {"intent": intent, "whitelist_size": len(INTENTS), "degraded": bool(parsed.get("degraded"))},
+    }
+
+
+def _gate_param_dropped(raw_params, params, notes):
+    """闸二：被丢弃的条件必须留痕（留痕来自 ``validate_intent`` 写入的 warnings）。
+
+    判定方式：把模型给的原始字段逐个收敛成规范名，凡是不在最终参数里的就是「被丢弃」；
+    再回查 warnings 留痕——只要有任何一个被丢弃的条件找不到留痕，本闸即不通过。
+    """
+    dropped = []
+    for raw_field in (raw_params or {}):
+        field = str(raw_field).strip().lower()
+        if not field or field == "intent":
+            continue
+        canonical = _canonical_field(ROOM_INTENT, field)
+        if canonical not in params and canonical not in dropped:
+            dropped.append(canonical)
+    traces = [note for note in notes if _TRACE_DROPPED in note or _TRACE_IGNORED in note]
+    untraced = [name for name in dropped if not any(name in note for note in traces)]
+    return {
+        "gate": GATE_PARAM,
+        "title": "丢弃留痕",
+        "passed": not untraced,
+        "detail": "丢弃 {} 个条件 · 留痕 {} 条 · 未留痕 {}".format(len(dropped), len(traces), len(untraced)),
+        "evidence": {"dropped": dropped, "traces": traces, "untraced": untraced},
+    }
+
+
+def _gate_no_sql(statements, question, rows_changed):
+    """闸三：本次请求在 SQLite 上真的执行了什么（用 trace 回调抓的运行事实）。
+
+    通过条件：确实执行了语句（证明结果来自 SQLite）、没有改动任何行（只读）、
+    没有任何一条语句里掺进了用户原文（模型/用户输入不参与拼 SQL）。
+    """
+    text = question or ""
+    leaked = [statement for statement in statements if text and text in statement]
+    return {
+        "gate": GATE_SQL,
+        "title": "查询不经模型",
+        "passed": bool(statements) and not rows_changed and not leaked,
+        "detail": "SQLite 执行 {} 条语句 · 改动 {} 行 · 用户原文进入 SQL {}".format(
+            len(statements), rows_changed, "是" if leaked else "否"
+        ),
+        "evidence": {"statements": len(statements), "rows_changed": rows_changed, "question_in_sql": bool(leaked)},
+    }
+
+
 def search_classrooms(question, db_path=None, parser=None, explainer=None, explain=True,
                       probe_relaxations=True):
     """AI 智能找教室的完整链路（本模块唯一对外入口）。
@@ -655,7 +731,12 @@ def search_classrooms(question, db_path=None, parser=None, explainer=None, expla
           "question", "intent", "params",      # 用户问题 + 校验后的意图参数
           "query", "total", "summary", "rooms",  # 原样来自 queries 层（SQLite）
           "hint", "notes",                     # Python 生成的提示与已知限制
-          "explanation": {"text", "source", "error"}
+          "explanation": {"text", "source", "error"},
+          "gates": [                           # 三闸：运行时判定（见 _gate_* 三个函数）
+            {"gate": "intent_whitelist", "passed": ..., "detail": ..., "evidence": {...}},
+            {"gate": "param_dropped",    "passed": ..., "detail": ..., "evidence": {...}},
+            {"gate": "no_sql",           "passed": ..., "detail": ..., "evidence": {...}}
+          ]
         }
 
     异常：
@@ -666,16 +747,30 @@ def search_classrooms(question, db_path=None, parser=None, explainer=None, expla
 
     parsed = _parse_question(question, parser)
     notes = list(parsed.get("warnings") or [])
-    params, query_params = validate_room_params(parsed.get("params") or {}, warnings=notes)
+    raw_params = parsed.get("params") or {}
+    params, query_params = validate_room_params(raw_params, warnings=notes)
+
+    # 闸一 / 闸二：只用「解析结果 + 校验留痕」现算，与模型解释无关，
+    # 因此 explain=0、解释失败、模型只回了部分字段时都照样有值。
+    gate_intent = _gate_intent_whitelist(parsed)
+    gate_param = _gate_param_dropped(raw_params, params, notes)
 
     # 查询阶段：只碰 Python + SQLite，模型完全不参与。
+    # trace 回调记录本请求真正执行过的语句，闸三的判定全部来自这份运行记录。
+    executed = []
     with connection(db_path or default_db_path()) as conn:
-        result = queries.list_available_classrooms(conn, query_params)
-        hints = (
-            build_hints(conn, result)
-            if probe_relaxations and not result["total"]
-            else []
-        )
+        conn.set_trace_callback(executed.append)
+        try:
+            result = queries.list_available_classrooms(conn, query_params)
+            hints = (
+                build_hints(conn, result)
+                if probe_relaxations and not result["total"]
+                else []
+            )
+        finally:
+            conn.set_trace_callback(None)
+        rows_changed = conn.total_changes
+    gate_sql = _gate_no_sql(executed, question, rows_changed)
 
     notes.extend(known_limitations(result["query"]))
     notes.extend(truncation_notes(result))
@@ -698,4 +793,5 @@ def search_classrooms(question, db_path=None, parser=None, explainer=None, expla
         "hint": hints,
         "notes": notes,
         "explanation": explanation,
+        "gates": [gate_intent, gate_param, gate_sql],
     }
