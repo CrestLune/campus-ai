@@ -16,21 +16,20 @@
    设计基准：1920 × 1080（等比缩放适配其它窗口尺寸）
    ========================================================================== */
 :root{
-  --bg:#050a16;
-  --bg-2:#071022;
-  --panel:rgba(12,26,48,.62);
+  --bg:#070A12;
+  --bg-2:#0B1220;
+  --panel:rgba(20,32,52,.94);
   --panel-line:rgba(64,158,255,.22);
   --panel-line-strong:rgba(90,200,255,.45);
-  --cyan:#22d3ee;
-  --blue:#3b82f6;
-  --violet:#8b5cf6;
+  --cyan:#38BDF8;
+  --blue:#6366F1;
+  --violet:#A78BFA;
   --green:#34d399;
-  --amber:#fbbf24;
-  --rose:#fb7185;
-  --text:#e8f2ff;
-  --text-dim:#8fa6c4;
-  /* 原来的 #5f7899 在深色底上对比度太低（投影上几乎看不见），统一提到和 --text-dim 同色 */
-  --text-faint:#8fa6c4;
+  --amber:#F59E0B;
+  --rose:#F87171;
+  --text:#E9F0FA;
+  --text-dim:#A8B8CE;
+  --text-faint:#74869E;
   --font:"HarmonyOS Sans SC","Microsoft YaHei","PingFang SC","Segoe UI",-apple-system,sans-serif;
   --mono:"JetBrains Mono","Cascadia Mono","Consolas",monospace;
 }
@@ -40,6 +39,7 @@ html,body{
   background:var(--bg);
   color:var(--text);
   font-family:var(--font);
+  font-variant-numeric:tabular-nums;
   overflow:hidden;
   -webkit-font-smoothing:antialiased;
 }
@@ -52,25 +52,25 @@ html,body{
   padding:22px 28px 24px;
   gap:14px;
   background:
-    radial-gradient(1200px 620px at 12% -6%, rgba(34,211,238,.13), transparent 62%),
-    radial-gradient(1100px 620px at 92% 4%, rgba(139,92,246,.13), transparent 60%),
-    radial-gradient(900px 520px at 50% 108%, rgba(59,130,246,.10), transparent 62%),
-    linear-gradient(180deg,#050a16 0%,#071022 52%,#04070f 100%);
+    radial-gradient(1200px 620px at 12% -6%, rgba(56,189,248,.13), transparent 62%),
+    radial-gradient(1100px 620px at 92% 4%, rgba(167,139,250,.13), transparent 60%),
+    radial-gradient(900px 520px at 50% 108%, rgba(99,102,241,.11), transparent 62%),
+    linear-gradient(180deg,#070A12 0%,#0B1220 52%,#05080F 100%);
 }
 /* 背景网格 + 光晕，纯装饰，不影响阅读 */
 #stage::before{
   content:"";position:absolute;inset:0;pointer-events:none;
   background-image:
-    linear-gradient(rgba(90,160,255,.055) 1px,transparent 1px),
-    linear-gradient(90deg,rgba(90,160,255,.055) 1px,transparent 1px);
+    linear-gradient(rgba(90,160,255,.030) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(90,160,255,.030) 1px,transparent 1px);
   background-size:60px 60px;
   mask-image:radial-gradient(circle at 50% 42%, #000 8%, transparent 82%);
   -webkit-mask-image:radial-gradient(circle at 50% 42%, #000 8%, transparent 82%);
 }
 #stage::after{
   content:"";position:absolute;left:0;right:0;height:150px;top:-150px;pointer-events:none;
-  background:linear-gradient(180deg,transparent,rgba(34,211,238,.07),transparent);
-  animation:sweep 9s linear infinite;
+  background:linear-gradient(180deg,transparent,rgba(56,189,248,.07),transparent);
+  animation:none;
 }
 @keyframes sweep{0%{top:-150px}100%{top:1080px}}
 
@@ -135,7 +135,7 @@ html,body{
 .card{
   position:relative;overflow:hidden;
   border:1px solid var(--panel-line);border-radius:14px;
-  background:linear-gradient(160deg,rgba(16,34,60,.82),rgba(8,16,32,.80));
+  background:linear-gradient(180deg,rgba(34,50,78,.96),rgba(23,35,56,.98));
   padding:16px 20px 14px;
   display:flex;flex-direction:column;justify-content:space-between;
   box-shadow:0 8px 22px rgba(0,0,0,.32), inset 0 1px 0 rgba(255,255,255,.045);
@@ -178,7 +178,7 @@ html,body{
   position:relative;min-width:0;min-height:0;overflow:hidden;
   border:1px solid var(--panel-line);border-radius:14px;
   background:
-    linear-gradient(180deg,rgba(14,30,54,.72),rgba(7,14,28,.82));
+    linear-gradient(180deg,rgba(26,40,64,.96),rgba(17,27,45,.98));
   box-shadow:0 10px 26px rgba(0,0,0,.34), inset 0 1px 0 rgba(255,255,255,.04);
   display:flex;flex-direction:column;
   animation:panelIn .7s cubic-bezier(.2,.8,.3,1) both;
@@ -283,7 +283,7 @@ html,body{
 
 /* ==================== AI 智能助手（默认收起：悬浮按钮 + 侧滑抽屉） ==================== */
 .ai-launch{
-  position:absolute;right:30px;bottom:26px;z-index:22;
+  position:absolute;right:30px;bottom:96px;z-index:22;
   display:flex;align-items:center;gap:12px;height:58px;padding:0 22px 0 12px;
   border-radius:30px;cursor:pointer;
   border:1px solid rgba(34,211,238,.55);
@@ -985,12 +985,12 @@ html,body{
     label: '#a8c1e0',
     axis: 'rgba(120,170,230,.30)',
     split: 'rgba(120,170,230,.10)',
-    cyan: '#22d3ee',
-    blue: '#3b82f6',
-    violet: '#8b5cf6',
+    cyan: '#38BDF8',
+    blue: '#6366F1',
+    violet: '#A78BFA',
     green: '#34d399',
-    amber: '#fbbf24',
-    rose: '#fb7185'
+    amber: '#F59E0B',
+    rose: '#F87171'
   };
 
   var charts = {};
@@ -1345,7 +1345,7 @@ html,body{
       },
       series: [
         {
-          name: '教室占用率', type: 'bar', data: utils, barWidth: 15, z: 3,
+          name: '教室占用率', type: 'bar', data: utils, barWidth: 26, z: 3,
           itemStyle: {
             borderRadius: [0, 8, 8, 0],
             color: {
@@ -1453,7 +1453,7 @@ html,body{
       ],
       series: [
         {
-          name: '历史平均客流', type: 'bar', data: people, barWidth: '46%', z: 2,
+          name: '历史平均客流', type: 'bar', data: people, barWidth: '60%', z: 2,
           itemStyle: {
             borderRadius: [6, 6, 0, 0],
             color: {
@@ -1466,9 +1466,12 @@ html,body{
           },
           emphasis: { itemStyle: { color: 'rgba(125,211,252,.98)' } },
           markPoint: {
-            symbol: 'pin', symbolSize: 44, symbolOffset: [0, -16],
-            itemStyle: { color: 'rgba(251,191,36,.92)' },
-            label: { color: '#1b1204', fontSize: 11, fontWeight: 'bold', formatter: '峰值 ' + peak },
+            symbol: 'circle', symbolSize: 12,
+            itemStyle: { color: '#F59E0B', borderColor: '#0B1220', borderWidth: 2 },
+            label: {
+              position: 'top', distance: 8, color: '#F59E0B', fontSize: 15, fontWeight: 'bold',
+              formatter: String(peak)
+            },
             data: [{ type: 'max', name: '峰值' }]
           },
           markLine: {
@@ -1678,18 +1681,18 @@ html,body{
       },
       series: [
         {
-          name: '课程已覆盖', type: 'bar', stack: 'job', data: covered, barWidth: 13,
+          name: '课程已覆盖', type: 'bar', stack: 'job', data: covered, barWidth: 18,
           itemStyle: {
-            borderRadius: [7, 0, 0, 7],
+            borderRadius: [3, 0, 0, 3],
             color: { type: 'linear', x: 0, y: 0, x2: 1, y2: 0,
               colorStops: [{ offset: 0, color: 'rgba(52,211,153,.95)' }, { offset: 1, color: 'rgba(16,185,129,.75)' }] }
           },
           animationDelay: function (i) { return i * 70; }
         },
         {
-          name: '技能缺口', type: 'bar', stack: 'job', data: missing, barWidth: 13,
+          name: '技能缺口', type: 'bar', stack: 'job', data: missing, barWidth: 18,
           itemStyle: {
-            borderRadius: [0, 7, 7, 0],
+            borderRadius: [0, 3, 3, 0],
             color: { type: 'linear', x: 0, y: 0, x2: 1, y2: 0,
               colorStops: [{ offset: 0, color: 'rgba(244,63,94,.72)' }, { offset: 1, color: 'rgba(251,113,133,.95)' }] }
           },
@@ -1698,7 +1701,7 @@ html,body{
         {
           // 隐形系列：只负责在条形右侧统一标注「岗位需求数」
           name: '岗位需求数', type: 'bar', stack: 'job', data: rows.map(function () { return 0; }),
-          silent: true, barWidth: 13, itemStyle: { color: 'transparent' },
+          silent: true, barWidth: 18, itemStyle: { color: 'transparent' },
           label: {
             show: true, position: 'right', color: '#cfe3ff', fontSize: 12, fontFamily: 'monospace',
             formatter: function (p) { return rows[p.dataIndex].jobs + ' 个'; }
